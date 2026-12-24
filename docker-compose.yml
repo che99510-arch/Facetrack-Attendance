@@ -1,0 +1,169 @@
+version: '3.9'
+
+services:
+
+  # ── PostgreSQL ──────────────────────────────────────────────────────────────
+  postgres:
+    image: postgres:15-alpine
+    container_name: facetrack_postgres
+    environment:
+      POSTGRES_DB: ${DB_NAME:-facetrack_db}
+      POSTGRES_USER: ${DB_USER:-facetrack}
+      POSTGRES_PASSWORD: ${DB_PASSWORD:-facetrack_pass}
+    volumes:
+      - postgres_data:/var/lib/postgresql/data
+    ports:
+      - "5432:5432"
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U ${DB_USER:-facetrack}"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+
+  # ── Redis ───────────────────────────────────────────────────────────────────
+  redis:
+    image: redis:7-alpine
+    container_name: facetrack_redis
+    command: redis-server --appendonly yes
+    volumes:
+      - redis_data:/data
+    ports:
+      - "6379:6379"
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+
+  # ── Django Backend (HTTP) ───────────────────────────────────────────────────
+  backend:
+    build:
+      context: ./backend
+      dockerfile: Dockerfile
+    container_name: facetrack_backend
+    env_file: ./backend/.env
+    environment:
+      DJANGO_SETTINGS_MODULE: facetrack.settings.production
+      DATABASE_URL: postgres://${DB_USER:-facetrack}:${DB_PASSWORD:-facetrack_pass}@postgres:5432/${DB_NAME:-facetrack_db}
+      REDIS_URL: redis://redis:6379/0
+    volumes:
+      - ./backend:/app
+      - media_files:/app/media
+      - static_files:/app/staticfiles
+    ports:
+      - "8000:8000"
+    depends_on:
+      postgres:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+    command: >
+      sh -c "python manage.py migrate --settings=facetrack.settings.production &&
+             gunicorn facetrack.wsgi:application --bind 0.0.0.0:8000 --workers 4 --timeout 120"
+
+  # ── Daphne (WebSocket / ASGI) ───────────────────────────────────────────────
+  daphne:
+    build:
+      context: ./backend
+      dockerfile: Dockerfile
+    container_name: facetrack_daphne
+    env_file: ./backend/.env
+    environment:
+      DJANGO_SETTINGS_MODULE: facetrack.settings.production
+      DATABASE_URL: postgres://${DB_USER:-facetrack}:${DB_PASSWORD:-facetrack_pass}@postgres:5432/${DB_NAME:-facetrack_db}
+      REDIS_URL: redis://redis:6379/0
+    volumes:
+      - ./backend:/app
+      - media_files:/app/media
+    ports:
+      - "8001:8001"
+    depends_on:
+      - backend
+    command: daphne -b 0.0.0.0 -p 8001 facetrack.asgi:application
+
+  # ── Celery Worker (Recognition Queue) ──────────────────────────────────────
+  celery_worker:
+    build:
+      context: ./backend
+      dockerfile: Dockerfile
+    container_name: facetrack_celery_worker
+    env_file: ./backend/.env
+    environment:
+      DJANGO_SETTINGS_MODULE: facetrack.settings.production
+      DATABASE_URL: postgres://${DB_USER:-facetrack}:${DB_PASSWORD:-facetrack_pass}@postgres:5432/${DB_NAME:-facetrack_db}
+      REDIS_URL: redis://redis:6379/0
+    volumes:
+      - ./backend:/app
+      - media_files:/app/media
+    depends_on:
+      - backend
+      - redis
+    command: celery -A facetrack worker -l info -Q recognition,sync,notifications,default --concurrency 4
+
+  # ── Celery Beat (Scheduler) ─────────────────────────────────────────────────
+  celery_beat:
+    build:
+      context: ./backend
+      dockerfile: Dockerfile
+    container_name: facetrack_celery_beat
+    env_file: ./backend/.env
+    environment:
+      DJANGO_SETTINGS_MODULE: facetrack.settings.production
+      DATABASE_URL: postgres://${DB_USER:-facetrack}:${DB_PASSWORD:-facetrack_pass}@postgres:5432/${DB_NAME:-facetrack_db}
+      REDIS_URL: redis://redis:6379/0
+    volumes:
+      - ./backend:/app
+    depends_on:
+      - backend
+      - redis
+    command: celery -A facetrack beat -l info --scheduler django_celery_beat.schedulers:DatabaseScheduler
+
+  # ── Flower (Celery Monitor) ─────────────────────────────────────────────────
+  flower:
+    image: mher/flower:2.0
+    container_name: facetrack_flower
+    environment:
+      CELERY_BROKER_URL: ${REDIS_URL:-redis://redis:6379/0}
+      FLOWER_PORT: 5555
+    ports:
+      - "5555:5555"
+    depends_on:
+      - redis
+
+  # ── React Frontend ──────────────────────────────────────────────────────────
+  frontend:
+    build:
+      context: ./frontend
+      dockerfile: Dockerfile
+    container_name: facetrack_frontend
+    volumes:
+      - ./frontend:/app
+      - /app/node_modules
+    ports:
+      - "3000:3000"
+    environment:
+      REACT_APP_API_URL: http://localhost:8000/api/v1
+      REACT_APP_WS_URL: ws://localhost:8001
+
+  # ── Nginx (Reverse Proxy) ───────────────────────────────────────────────────
+  nginx:
+    image: nginx:alpine
+    container_name: facetrack_nginx
+    volumes:
+      - ./nginx/nginx.conf:/etc/nginx/nginx.conf:ro
+      - ./nginx/ssl:/etc/nginx/ssl:ro
+      - static_files:/var/www/static:ro
+      - media_files:/var/www/media:ro
+    ports:
+      - "80:80"
+      - "443:443"
+    depends_on:
+      - backend
+      - daphne
+      - frontend
+
+volumes:
+  postgres_data:
+  redis_data:
+  media_files:
+  static_files:

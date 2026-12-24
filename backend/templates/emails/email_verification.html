@@ -1,0 +1,40 @@
+{% extends "emails/base.html" %}
+{% block content %}
+<h2>Verify Your Institution Email</h2>
+
+<p>
+  Hi {{ first_name }}, thank you for applying to register
+  <strong>{{ institution_name }}</strong> on FaceTrack.
+</p>
+
+<p>
+  Click the button below to verify your email address. After verification your
+  application will be reviewed by a platform administrator.
+</p>
+
+<a href="{{ verify_url }}" class="btn">Verify Email Address</a>
+
+<p style="font-size:13px; color:#64748b; margin-top:12px;">
+  If the button does not work, copy this link into your browser:<br>
+  <a href="{{ verify_url }}" style="color:#60a5fa; word-break:break-all;">{{ verify_url }}</a>
+</p>
+
+<hr class="divider">
+
+<div class="info-box">
+  <p>
+    What happens next:
+  </p>
+  <ol style="margin: 8px 0 0 16px; color: #93c5fd;">
+    <li>Verify your email address</li>
+    <li>Confirm your institution with a referral code or institutional domain</li>
+    <li>A platform administrator reviews and approves your application</li>
+    <li>Your 30-day trial begins</li>
+  </ol>
+</div>
+
+<p style="font-size:13px; color:#64748b; margin-top:20px;">
+  If you did not create this account, please contact
+  <a href="mailto:{{ support_email }}" style="color:#60a5fa;">{{ support_email }}</a>.
+</p>
+{% endblock %}

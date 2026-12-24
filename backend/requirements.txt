@@ -1,0 +1,74 @@
+# Core
+Django==4.2.9
+djangorestframework==3.14.0
+django-cors-headers==4.3.1
+django-filter==23.5
+django-extensions==3.2.3
+
+# Async / WebSockets
+channels==4.0.0
+channels-redis==4.1.0
+daphne==4.0.0
+
+# Task Queue
+celery==5.3.6
+redis==5.0.1
+django-celery-beat==2.5.0
+django-celery-results==2.5.1
+flower==2.0.1
+
+# Database
+psycopg2-binary==2.9.9
+dj-database-url==2.1.0
+django-uuid-upload-path==1.0.0
+
+# Authentication
+djangorestframework-simplejwt==5.3.1
+django-allauth==0.60.1
+# Stage 3: TOTP MFA (RFC 6238) + QR provisioning
+pyotp==2.12.5
+qrcode==8.3.1
+
+# Face Recognition — InsightFace ArcFace (512-D, CPU-compatible)
+# Install order on Windows (no C++ compiler needed):
+#   pip install opencv-python-headless==4.10.0.84
+#   pip install numpy==2.0.2
+#   pip install insightface onnxruntime onnx
+# See install_windows.bat for the automated script.
+insightface==2.1
+onnxruntime==1.32.0
+onnx==1.23.2
+# Legacy dlib/face_recognition kept for backward compat during re-enrollment
+# Remove after all embeddings have been re-generated with InsightFace:
+# dlib-bin
+# face-recognition-models>=0.3.0
+# face-recognition==1.3.0 (install --no-deps)
+opencv-python-headless==4.10.0.84
+numpy==2.0.2
+Pillow==10.2.0
+
+# API Documentation
+drf-spectacular==0.27.1
+
+# Security
+django-ratelimit==4.1.0
+cryptography==42.0.2
+
+# Utilities
+python-decouple==3.8
+requests==2.31.0
+django-storages==1.14.2
+boto3==1.34.34
+gunicorn==21.2.0
+whitenoise==6.6.0
+
+# Monitoring
+sentry-sdk==1.40.6
+
+# Testing
+pytest==7.4.4
+pytest-django==4.7.0
+pytest-cov==4.1.0
+factory-boy==3.3.0
+faker==22.2.0
+locust==2.20.1

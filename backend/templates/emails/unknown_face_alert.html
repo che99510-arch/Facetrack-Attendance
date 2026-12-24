@@ -1,0 +1,29 @@
+{% extends "emails/base.html" %}
+{% block content %}
+<h2>Unknown Face Detected</h2>
+
+<div class="alert-box">
+  <p>
+    &#9888; An unrecognized face was detected during the
+    <strong>{{ course_code }}</strong> session on <strong>{{ session_date }}</strong>.
+  </p>
+</div>
+
+<table>
+  <tr><th>Course</th><td>{{ course_code }} – {{ course_title }}</td></tr>
+  <tr><th>Session Date</th><td>{{ session_date }}</td></tr>
+  <tr><th>Detected At</th><td>{{ detected_at }}</td></tr>
+  <tr><th>Confidence Score</th><td>{{ confidence }}%</td></tr>
+</table>
+
+<p>
+  This may be a student whose face has not been enrolled, or a visitor.
+  Please review the detection in the Unknown Faces dashboard.
+</p>
+
+<a href="{{ unknown_faces_url }}" class="btn">Review Unknown Faces</a>
+
+<p style="font-size:13px; color:#64748b; margin-top:12px;">
+  Direct link: <a href="{{ unknown_faces_url }}" style="color:#60a5fa; word-break:break-all;">{{ unknown_faces_url }}</a>
+</p>
+{% endblock %}

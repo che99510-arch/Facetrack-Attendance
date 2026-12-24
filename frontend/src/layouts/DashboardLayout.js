@@ -1,0 +1,43 @@
+import React, { useEffect } from 'react';
+import { Outlet } from 'react-router-dom';
+import { useSelector, useDispatch } from 'react-redux';
+import Sidebar from '../components/layout/Sidebar';
+import TopBar from '../components/layout/TopBar';
+import { connectNotificationsWS, wsManager } from '../services/websocket';
+import { addNotification } from '../store/slices/notificationSlice';
+
+export default function DashboardLayout() {
+  const { sidebarOpen } = useSelector(s => s.ui);
+  const { user } = useSelector(s => s.auth);
+  const dispatch = useDispatch();
+
+  // Connect to notifications WebSocket on mount
+  useEffect(() => {
+    if (!user) return;
+
+    connectNotificationsWS({
+      onMessage: (data) => {
+        if (data.type === 'notification') {
+          dispatch(addNotification(data));
+        }
+      },
+      autoReconnect: true,
+    });
+
+    return () => wsManager.disconnect('/ws/notifications/');
+  }, [user, dispatch]);
+
+  return (
+    <div className="flex h-screen bg-slate-950 overflow-hidden">
+      <Sidebar />
+      <div className={`flex-1 flex flex-col overflow-hidden transition-all duration-300 ${
+        sidebarOpen ? 'ml-64' : 'ml-16'
+      }`}>
+        <TopBar />
+        <main className="flex-1 overflow-y-auto p-6">
+          <Outlet />
+        </main>
+      </div>
+    </div>
+  );
+}

@@ -1,0 +1,72 @@
+from rest_framework import generics
+from rest_framework.views import APIView
+from rest_framework.response import Response
+from django.utils import timezone
+from facetrack.permissions import IsSuperAdmin, IsAdminOrLecturer
+from facetrack.tenancy import (
+    get_institution_queryset, scope_to_department, scope_to_lecturer,
+)
+from .models import Timetable
+from .serializers import TimetableSerializer
+
+
+class TimetableListCreateView(generics.ListCreateAPIView):
+    serializer_class = TimetableSerializer
+
+    def get_permissions(self):
+        if self.request.method == 'POST':
+            return [IsSuperAdmin()]
+        return [IsAdminOrLecturer()]
+
+    def get_queryset(self):
+        qs = get_institution_queryset(
+            self.request.user, Timetable).select_related(
+                'course', 'lecturer', 'classroom').filter(is_active=True)
+        qs = scope_to_lecturer(qs, self.request.user)
+        qs = scope_to_department(qs, self.request.user, 'course__department')
+        return qs
+
+    def perform_create(self, serializer):
+        from facetrack.tenancy import require_institution
+        serializer.save(institution=require_institution(self.request))
+
+
+class TimetableDetailView(generics.RetrieveUpdateDestroyAPIView):
+    serializer_class = TimetableSerializer
+
+    def get_permissions(self):
+        if self.request.method == 'GET':
+            return [IsAdminOrLecturer()]
+        return [IsSuperAdmin()]
+
+    def get_queryset(self):
+        qs = get_institution_queryset(
+            self.request.user, Timetable).select_related(
+                'course', 'lecturer', 'classroom')
+        qs = scope_to_lecturer(qs, self.request.user)
+        qs = scope_to_department(qs, self.request.user, 'course__department')
+        return qs
+
+
+class ActiveTimetablesView(APIView):
+    """Return timetable slots that are currently active (right now)."""
+    permission_classes = [IsAdminOrLecturer]
+
+    def get(self, request):
+        now = timezone.localtime()
+        current_day = now.strftime('%A').lower()
+        current_time = now.time()
+
+        active = get_institution_queryset(
+            request.user, Timetable).filter(
+                is_active=True,
+                day_of_week=current_day,
+                start_time__lte=current_time,
+                end_time__gte=current_time,
+            ).select_related('course', 'lecturer', 'classroom')
+
+        active = scope_to_lecturer(active, request.user)
+        active = scope_to_department(active, request.user, 'course__department')
+
+        serializer = TimetableSerializer(active, many=True)
+        return Response(serializer.data)

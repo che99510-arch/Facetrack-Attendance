@@ -1,0 +1,31 @@
+{% extends "emails/base.html" %}
+{% block content %}
+<h2>Please Re-enroll Your Face Template</h2>
+
+<div class="info-box">
+  <p>
+    Your FaceTrack face template at <strong>{{ institution_name }}</strong> is
+    older than <strong>{{ period_days }} days</strong>. To keep attendance
+    recognition accurate, please enroll a fresh photo of your face.
+  </p>
+</div>
+
+<table>
+  <tr><th>Student</th><td>{{ student_name }} ({{ student_id }})</td></tr>
+  <tr><th>Institution</th><td>{{ institution_name }}</td></tr>
+  <tr><th>Template Age Limit</th><td>{{ period_days }} days</td></tr>
+  <tr><th>What to Do</th><td>Open Face Enrollment and upload a clear photo</td></tr>
+</table>
+
+<p>
+  Enrollment takes about a minute: review and accept the biometric consent
+  policy, then upload a well-lit photo showing exactly one face. Your photo is
+  used to generate an encrypted template and is then discarded.
+</p>
+
+<a class="btn" href="{{ enrollment_url }}">Re-enroll my face</a>
+
+<p style="font-size:13px;color:#94a3b8;">
+  If you have already re-enrolled recently, you can ignore this message.
+</p>
+{% endblock %}

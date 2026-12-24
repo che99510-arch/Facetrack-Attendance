@@ -1,0 +1,31 @@
+{% extends "emails/base.html" %}
+{% block content %}
+<h2>Attendance Sync Failure</h2>
+
+<div class="alert-box">
+  <p>
+    &#10060; FaceTrack failed to synchronize attendance records to your School Management System
+    after <strong>{{ attempt_count }} attempt{{ attempt_count|pluralize }}</strong>.
+  </p>
+</div>
+
+<table>
+  <tr><th>Institution</th><td>{{ institution_name }}</td></tr>
+  <tr><th>Student</th><td>{{ student_id }}</td></tr>
+  <tr><th>Course</th><td>{{ course_code }}</td></tr>
+  <tr><th>Session Date</th><td>{{ session_date }}</td></tr>
+  <tr><th>Last Attempt</th><td>{{ last_attempt }}</td></tr>
+  <tr><th>Error</th><td style="color:#f87171;">{{ error_message }}</td></tr>
+</table>
+
+<p>
+  Please check the SMS connection configuration and retry manually
+  from the Integrations dashboard.
+</p>
+
+<a href="{{ integrations_url }}" class="btn">Open Integrations Dashboard</a>
+
+<p style="font-size:13px; color:#64748b; margin-top:12px;">
+  Direct link: <a href="{{ integrations_url }}" style="color:#60a5fa; word-break:break-all;">{{ integrations_url }}</a>
+</p>
+{% endblock %}

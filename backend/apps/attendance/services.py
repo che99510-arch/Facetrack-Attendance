@@ -1,0 +1,219 @@
+"""
+Attendance service.
+
+mark_attendance()       — compatibility shim (creates observations); used by
+                          the existing recognition task until M3 recognition
+                          task rewrite.
+finalize_session()      — delegates to FinalizationService.
+verify_observation()    — lecturer accepts/rejects a pending observation.
+override_record()       — creates an audited AttendanceOverride and updates
+                          the record status.
+"""
+import logging
+from django.utils import timezone
+from django.db import transaction
+from channels.layers import get_channel_layer
+from asgiref.sync import async_to_sync
+
+logger = logging.getLogger('facetrack')
+
+
+class AttendanceService:
+
+    @staticmethod
+    @transaction.atomic
+    def record_observation(session, student_id: str, confidence: float,
+                            source: str = 'auto_high'):
+        """
+        Persist an AttendanceObservation.  This replaces the old mark_attendance
+        single-detection pattern.  The recognition task calls this on every frame.
+        """
+        from .models import AttendanceObservation, AttendancePolicy
+        from apps.students.models import Student
+
+        try:
+            student = Student.objects.get(id=student_id)
+        except Student.DoesNotExist:
+            logger.error(f'Student {student_id} not found during observation')
+            return None
+
+        policy = AttendancePolicy.for_session(session)
+
+        # Confidence routing (spec §9)
+        if confidence >= policy.high_confidence_threshold:
+            verification_state = AttendanceObservation.VerificationState.ACCEPTED
+            obs_source = 'auto_high'
+        elif confidence >= policy.low_confidence_threshold:
+            verification_state = AttendanceObservation.VerificationState.UNVERIFIED
+            obs_source = 'auto_low'
+        else:
+            # Below low threshold: not an observation (unknown face handled elsewhere)
+            return None
+
+        obs = AttendanceObservation.objects.create(
+            session=session,
+            student=student,
+            observed_at=timezone.now(),
+            confidence_score=confidence,
+            source=obs_source,
+            verification_state=verification_state,
+        )
+
+        # Update live interval in real-time
+        AttendanceService._update_live_interval(session, student, obs, policy)
+        # Broadcast to lecturer dashboard
+        AttendanceService._broadcast_observation(session, obs, student)
+
+        return obs
+
+    @staticmethod
+    @transaction.atomic
+    def _update_live_interval(session, student, observation, policy):
+        """Open or extend the live PresenceInterval for real-time monitoring."""
+        from .models import PresenceInterval
+        from datetime import timedelta
+
+        gap = timedelta(seconds=policy.absence_gap_seconds)
+        cutoff = observation.observed_at - gap
+
+        open_interval = PresenceInterval.objects.filter(
+            session=session, student=student, is_open=True).first()
+
+        if open_interval and open_interval.last_seen_at >= cutoff:
+            # Still within gap — extend
+            open_interval.last_seen_at = observation.observed_at
+            open_interval.save(update_fields=['last_seen_at', 'updated_at'])
+        else:
+            # Close old interval if any
+            if open_interval:
+                open_interval.is_open = False
+                open_interval.closed_at = open_interval.last_seen_at + gap
+                open_interval.save(update_fields=['is_open', 'closed_at', 'updated_at'])
+            # Open a new one
+            PresenceInterval.objects.create(
+                session=session,
+                student=student,
+                arrived_at=observation.observed_at,
+                last_seen_at=observation.observed_at,
+                is_open=True,
+            )
+
+    @staticmethod
+    @transaction.atomic
+    def verify_observation(observation, accepted: bool, verified_by):
+        """Lecturer accepts or rejects a pending (auto_low) observation."""
+        from .models import AttendanceObservation
+
+        if observation.verification_state != AttendanceObservation.VerificationState.UNVERIFIED:
+            raise ValueError('Observation is not pending verification.')
+
+        observation.verification_state = (
+            AttendanceObservation.VerificationState.ACCEPTED
+            if accepted else
+            AttendanceObservation.VerificationState.REJECTED
+        )
+        observation.verified_by = verified_by
+        observation.verified_at = timezone.now()
+        observation.save(update_fields=[
+            'verification_state', 'verified_by', 'verified_at'])
+        return observation
+
+    @staticmethod
+    @transaction.atomic
+    def override_record(record, new_status: str, reason: str, overridden_by):
+        """
+        Apply a manual override to a finalized attendance record.
+        The original status is preserved in AttendanceOverride (spec §12).
+        """
+        from apps.audit.models import AttendanceOverride
+
+        previous_status = record.status
+        AttendanceOverride.objects.create(
+            user=overridden_by,
+            institution=record.session.institution,
+            student=record.student,
+            session=record.session,
+            previous_status=previous_status,
+            updated_status=new_status,
+            reason=reason,
+        )
+
+        record.status = new_status
+        record.is_overridden = True
+        record.save(update_fields=['status', 'is_overridden', 'updated_at'])
+
+        logger.info(
+            f'Override: {record.student_id} session {record.session_id}: '
+            f'{previous_status} → {new_status} by {overridden_by.id}')
+        return record
+
+    @staticmethod
+    def finalize_session(session, finalized_by=None):
+        """Delegate to FinalizationService."""
+        from .finalization import FinalizationService
+        return FinalizationService.finalize_session(session, finalized_by)
+
+    # ── Legacy shim (used by old recognition task) ──────────────────────
+    @staticmethod
+    @transaction.atomic
+    def mark_attendance(session, student_id: str, confidence: float,
+                        method: str, requires_review: bool = False):
+        """
+        Compatibility shim — translates the old single-detection call into
+        an observation.  Removed in the M3 recognition task rewrite.
+        """
+        source = 'auto_low' if requires_review else 'auto_high'
+        return AttendanceService.record_observation(session, student_id,
+                                                    confidence, source)
+
+    @staticmethod
+    def approve_record(record, approved_by):
+        """Legacy approval → override to 'present'."""
+        return AttendanceService.override_record(
+            record, 'present', 'Lecturer approved', approved_by)
+
+    @staticmethod
+    def reject_record(record, rejected_by, reason: str = ''):
+        """Legacy rejection → override to 'absent'."""
+        return AttendanceService.override_record(
+            record, 'absent', reason or 'Lecturer rejected', rejected_by)
+
+    @staticmethod
+    def bulk_approve_session(session, approved_by):
+        from .models import AttendanceRecord
+        pending = AttendanceRecord.objects.filter(
+            session=session,
+            status=AttendanceRecord.Status.PENDING_VERIFICATION)
+        count = 0
+        for record in pending:
+            AttendanceService.approve_record(record, approved_by)
+            count += 1
+        return count
+
+    @staticmethod
+    def _broadcast_observation(session, observation, student):
+        try:
+            channel_layer = get_channel_layer()
+            async_to_sync(channel_layer.group_send)(
+                f'session_{session.id}',
+                {
+                    'type': 'attendance_update',
+                    'data': {
+                        'student_id': str(student.id),
+                        'student_name': student.full_name,
+                        'student_number': student.student_id,
+                        'confidence': observation.confidence_score,
+                        'source': observation.source,
+                        'requires_review': (
+                            observation.verification_state == 'unverified'),
+                        'timestamp': timezone.now().isoformat(),
+                    }
+                }
+            )
+        except Exception as e:
+            logger.error(f'Attendance broadcast failed: {e}')
+
+    # ── Compatibility alias kept for existing tests ─────────────────────
+    @staticmethod
+    def _broadcast_attendance_update(session, record, student):
+        pass

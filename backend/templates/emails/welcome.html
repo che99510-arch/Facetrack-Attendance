@@ -1,0 +1,50 @@
+{% extends "emails/base.html" %}
+{% block content %}
+<h2>Welcome to FaceTrack, {{ first_name }}!</h2>
+<p>Your account has been created on the <strong>{{ institution_name }}</strong> FaceTrack platform.</p>
+
+<div class="info-box">
+  <p>
+    <strong>Email:</strong> {{ email }}<br>
+    <strong>Role:</strong> {{ role }}<br>
+    <strong>Institution:</strong> {{ institution_name }}
+  </p>
+</div>
+
+<p>
+  FaceTrack uses facial recognition to automatically record classroom attendance.
+  Here is what you can do with your account:
+</p>
+
+{% if role == "lecturer" %}
+<ul>
+  <li>Start and monitor live attendance sessions</li>
+  <li>Review uncertain face matches in the verification queue</li>
+  <li>View session reports and attendance summaries</li>
+</ul>
+{% elif role == "school_admin" %}
+<ul>
+  <li>Configure institution settings and attendance policies</li>
+  <li>Manage student enrollment and face templates</li>
+  <li>Connect your School Management System</li>
+  <li>Access institution-wide attendance reports</li>
+</ul>
+{% else %}
+<ul>
+  <li>Monitor attendance across your sessions</li>
+  <li>Access attendance reports for your area</li>
+</ul>
+{% endif %}
+
+<a href="{{ login_url }}" class="btn">Log In to FaceTrack</a>
+
+<p style="font-size:13px; color:#64748b; margin-top:12px;">
+  Direct link: <a href="{{ login_url }}" style="color:#60a5fa;">{{ login_url }}</a>
+</p>
+
+<hr class="divider">
+<p style="font-size:13px; color:#64748b;">
+  If you did not expect this account, please contact
+  <a href="mailto:{{ support_email }}" style="color:#60a5fa;">{{ support_email }}</a>.
+</p>
+{% endblock %}

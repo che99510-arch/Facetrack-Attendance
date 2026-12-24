@@ -1,0 +1,39 @@
+{% extends "emails/base.html" %}
+{% block content %}
+<h2>Attendance Warning — {{ course_code }}</h2>
+
+<div class="alert-box">
+  <p>
+    &#9888; Your cumulative attendance in <strong>{{ course_code }} – {{ course_title }}</strong>
+    has dropped to <strong>{{ attendance_percentage }}%</strong>, which is below the
+    minimum required threshold of <strong>{{ threshold }}%</strong>.
+  </p>
+</div>
+
+<p>
+  If your attendance does not improve, you may <strong>not be eligible to sit the examination</strong>
+  for this course.
+</p>
+
+<table>
+  <tr><th>Course</th><td>{{ course_code }} – {{ course_title }}</td></tr>
+  <tr><th>Sessions Attended</th><td>{{ sessions_attended }} of {{ total_sessions }}</td></tr>
+  <tr><th>Current Percentage</th><td>{{ attendance_percentage }}%</td></tr>
+  <tr><th>Required Minimum</th><td>{{ threshold }}%</td></tr>
+  <tr>
+    <th>Exam Eligible</th>
+    <td>
+      {% if is_eligible %}
+        <span class="pill pill-green">Yes</span>
+      {% else %}
+        <span class="pill pill-red">No — attend {{ sessions_needed }} more session{{ sessions_needed|pluralize }}</span>
+      {% endif %}
+    </td>
+  </tr>
+</table>
+
+<p>
+  Please contact your lecturer or academic officer if you believe there is an
+  error in your attendance record.
+</p>
+{% endblock %}

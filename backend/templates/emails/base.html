@@ -1,0 +1,66 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>{% block subject %}FaceTrack{% endblock %}</title>
+  <style>
+    body { margin: 0; padding: 0; background-color: #0f172a; font-family: Inter, Arial, sans-serif; }
+    .wrapper { max-width: 600px; margin: 40px auto; background: #1e293b; border-radius: 12px; overflow: hidden; }
+    .header { background: #1e40af; padding: 28px 32px; }
+    .header h1 { margin: 0; color: #fff; font-size: 22px; font-weight: 700; letter-spacing: -0.5px; }
+    .header p { margin: 4px 0 0; color: #bfdbfe; font-size: 13px; }
+    .body { padding: 32px; color: #cbd5e1; font-size: 15px; line-height: 1.7; }
+    .body h2 { color: #f1f5f9; font-size: 18px; margin: 0 0 12px; }
+    .body p { margin: 0 0 16px; }
+    .pill { display: inline-block; padding: 4px 12px; border-radius: 999px; font-size: 12px; font-weight: 600; }
+    .pill-green  { background: #052e16; color: #4ade80; border: 1px solid #15803d; }
+    .pill-red    { background: #450a0a; color: #f87171; border: 1px solid #b91c1c; }
+    .pill-yellow { background: #422006; color: #fbbf24; border: 1px solid #b45309; }
+    .pill-blue   { background: #0c1a35; color: #60a5fa; border: 1px solid #1d4ed8; }
+    .btn { display: inline-block; margin: 20px 0 8px; padding: 12px 24px; background: #2563eb; color: #fff;
+           text-decoration: none; border-radius: 8px; font-weight: 600; font-size: 14px; }
+    .stat-row { display: flex; gap: 12px; margin: 16px 0; flex-wrap: wrap; }
+    .stat-box { flex: 1; min-width: 110px; background: #0f172a; border-radius: 8px;
+                padding: 14px 16px; text-align: center; }
+    .stat-box .num  { font-size: 26px; font-weight: 700; color: #f1f5f9; }
+    .stat-box .lbl  { font-size: 11px; color: #64748b; margin-top: 2px; text-transform: uppercase; letter-spacing: 0.5px; }
+    .divider { border: none; border-top: 1px solid #334155; margin: 24px 0; }
+    .footer { background: #0f172a; padding: 20px 32px; font-size: 12px; color: #475569; text-align: center; }
+    .footer a { color: #60a5fa; text-decoration: none; }
+    table { width: 100%; border-collapse: collapse; margin: 16px 0; }
+    th { background: #0f172a; color: #94a3b8; font-size: 11px; text-transform: uppercase;
+         letter-spacing: 0.5px; padding: 8px 12px; text-align: left; }
+    td { padding: 10px 12px; border-bottom: 1px solid #1e293b; color: #cbd5e1; font-size: 13px; }
+    tr:last-child td { border-bottom: none; }
+    .alert-box { background: #450a0a; border: 1px solid #b91c1c; border-radius: 8px;
+                 padding: 16px 20px; margin: 16px 0; }
+    .alert-box p { margin: 0; color: #fca5a5; }
+    .info-box  { background: #0c1a35; border: 1px solid #1d4ed8; border-radius: 8px;
+                 padding: 16px 20px; margin: 16px 0; }
+    .info-box p { margin: 0; color: #93c5fd; }
+  </style>
+</head>
+<body>
+  <div class="wrapper">
+    <div class="header">
+      <h1>&#128274; FaceTrack</h1>
+      <p>Attendance Intelligence Platform</p>
+    </div>
+    <div class="body">
+      {% block content %}{% endblock %}
+    </div>
+    <div class="footer">
+      <p>
+        You received this email because you are registered on
+        <a href="#">FaceTrack Attendance Platform</a>.
+      </p>
+      <p style="margin-top:8px;">
+        &copy; {% now "Y" %} FaceTrack &middot;
+        <a href="#">Privacy Policy</a> &middot;
+        <a href="#">Support</a>
+      </p>
+    </div>
+  </div>
+</body>
+</html>

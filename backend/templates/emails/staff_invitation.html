@@ -1,0 +1,31 @@
+{% extends "emails/base.html" %}
+{% block content %}
+<h2>You've been invited to FaceTrack</h2>
+
+<p>
+  <strong>{{ invited_by }}</strong> has invited you to join
+  <strong>{{ institution_name }}</strong> on FaceTrack as a
+  <strong>{{ role }}</strong>.
+</p>
+
+<p>
+  Click the button below to create your account and accept the invitation.
+</p>
+
+<a href="{{ accept_url }}" class="btn">Accept Invitation</a>
+
+<p style="font-size:13px; color:#64748b; margin-top:12px;">
+  If the button does not work, copy this link into your browser:<br>
+  <a href="{{ accept_url }}" style="color:#60a5fa; word-break:break-all;">{{ accept_url }}</a>
+</p>
+
+<hr class="divider">
+
+<div class="info-box">
+  <p>
+    This invitation expires on {{ expires_at|date:"j M Y, H:i" }} UTC and can
+    only be used once. If you were not expecting this invitation, you can
+    safely ignore this email.
+  </p>
+</div>
+{% endblock %}

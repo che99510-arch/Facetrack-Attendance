@@ -1,0 +1,16 @@
+{% extends "emails/base.html" %}
+{% block content %}
+<h2>Your institution has been approved</h2>
+
+<p>
+  Good news — <strong>{{ institution_name }}</strong> has been approved on
+  FaceTrack. A platform administrator can now activate your 30-day trial.
+</p>
+
+<p>
+  Once your trial is active, sign in to complete the setup wizard and connect
+  your School Management System.
+</p>
+
+<a href="{{ login_url }}" class="btn">Sign In to FaceTrack</a>
+{% endblock %}

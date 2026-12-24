@@ -1,0 +1,59 @@
+{% extends "emails/base.html" %}
+{% block content %}
+<h2>Session Summary — {{ course_code }}</h2>
+<p>
+  Your attendance session for <strong>{{ course_code }} – {{ course_title }}</strong>
+  on <strong>{{ session_date }}</strong> has been finalized.
+</p>
+
+<div class="stat-row">
+  <div class="stat-box">
+    <div class="num">{{ total_registered }}</div>
+    <div class="lbl">Registered</div>
+  </div>
+  <div class="stat-box">
+    <div class="num" style="color:#4ade80;">{{ present_count }}</div>
+    <div class="lbl">Present</div>
+  </div>
+  <div class="stat-box">
+    <div class="num" style="color:#f87171;">{{ absent_count }}</div>
+    <div class="lbl">Absent</div>
+  </div>
+  <div class="stat-box">
+    <div class="num" style="color:#fbbf24;">{{ pending_count }}</div>
+    <div class="lbl">Pending</div>
+  </div>
+  <div class="stat-box">
+    <div class="num" style="color:#a78bfa;">{{ attendance_rate }}%</div>
+    <div class="lbl">Rate</div>
+  </div>
+</div>
+
+{% if pending_count > 0 %}
+<div class="alert-box">
+  <p>
+    &#9888; <strong>{{ pending_count }} observation{{ pending_count|pluralize }}</strong>
+    still pending verification. Please review them in the verification queue
+    before the results are synchronized.
+  </p>
+</div>
+{% endif %}
+
+{% if late_count > 0 or left_early_count > 0 %}
+<table>
+  <tr><th>Status</th><th>Count</th></tr>
+  {% if late_count > 0 %}
+  <tr><td><span class="pill pill-yellow">Late</span></td><td>{{ late_count }}</td></tr>
+  {% endif %}
+  {% if left_early_count > 0 %}
+  <tr><td><span class="pill pill-yellow">Left Early</span></td><td>{{ left_early_count }}</td></tr>
+  {% endif %}
+</table>
+{% endif %}
+
+<a href="{{ session_url }}" class="btn">View Full Session Report</a>
+
+<p style="font-size:13px; color:#64748b; margin-top:12px;">
+  Direct link: <a href="{{ session_url }}" style="color:#60a5fa; word-break:break-all;">{{ session_url }}</a>
+</p>
+{% endblock %}

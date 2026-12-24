@@ -1,0 +1,17 @@
+{% extends "emails/base.html" %}
+{% block content %}
+<h2>Application update</h2>
+
+<p>
+  We reviewed the application for <strong>{{ institution_name }}</strong> and
+  were unable to approve it at this time.
+</p>
+
+<div class="alert-box">
+  <p><strong>Reason:</strong> {{ reason }}</p>
+</div>
+
+<p>
+  If you believe this was a mistake, please contact our support team.
+</p>
+{% endblock %}
