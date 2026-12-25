@@ -47,6 +47,11 @@ services:
     healthCheckPath: /api/v1/health/
     autoDeploy: true
     envVars:
+      # Pin the interpreter: Render's default (3.14) has no wheels for our
+      # pinned ML/data stack (Pillow/numpy/psycopg2 build from source and
+      # fail). 3.11 matches local dev + CI.
+      - key: PYTHON_VERSION
+        value: 3.11.9
       - key: DJANGO_SETTINGS_MODULE
         value: facetrack.settings.production
       - key: DJANGO_DEBUG
