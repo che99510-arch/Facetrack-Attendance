@@ -41,8 +41,9 @@ services:
     plan: free
     rootDir: backend
     buildCommand: pip install -r requirements.txt && python manage.py collectstatic --noinput
-    preDeployCommand: python manage.py migrate
-    startCommand: daphne -b 0.0.0.0 -p $PORT facetrack.asgi:application
+    # NOTE: preDeployCommand is NOT supported on free tier services, so
+    # migrations run at container start instead (a no-op migrate takes seconds).
+    startCommand: python manage.py migrate && daphne -b 0.0.0.0 -p $PORT facetrack.asgi:application
     healthCheckPath: /api/v1/health/
     autoDeploy: true
     envVars:
