@@ -5,14 +5,34 @@ from apps.students.serializers import StudentListSerializer
 
 class RecognitionLogSerializer(serializers.ModelSerializer):
     student_detail = StudentListSerializer(source='student', read_only=True)
+    camera_name = serializers.SerializerMethodField()
+    classroom_code = serializers.SerializerMethodField()
+    course_code = serializers.SerializerMethodField()
 
     class Meta:
         model = RecognitionLog
         fields = [
-            'id', 'session', 'student', 'student_detail', 'frame_timestamp',
-            'confidence_score', 'recognition_status', 'processing_time_ms',
-            'face_location', 'created_at'
+            'id', 'session', 'student', 'student_detail',
+            'camera_source', 'camera_name', 'classroom_code', 'course_code',
+            'frame_timestamp', 'confidence_score', 'recognition_status',
+            'match_tier', 'margin_score', 'second_best_confidence',
+            'processing_time_ms', 'face_location', 'created_at',
         ]
+
+    def get_camera_name(self, obj):
+        if obj.camera_source_id and obj.camera_source:
+            return obj.camera_source.name
+        return ''
+
+    def get_classroom_code(self, obj):
+        if obj.session_id and getattr(obj.session, 'classroom_id', None) and obj.session.classroom:
+            return obj.session.classroom.code
+        return ''
+
+    def get_course_code(self, obj):
+        if obj.session_id and getattr(obj.session, 'course_id', None) and obj.session.course:
+            return obj.session.course.course_code
+        return ''
 
 
 class UnknownFaceSerializer(serializers.ModelSerializer):

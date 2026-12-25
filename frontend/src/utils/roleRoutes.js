@@ -25,7 +25,7 @@
 
 export const FALLBACK_ROUTE = '/login';
 
-/** Role → default landing route. Never points at an unmounted route. */
+/** Role → default landing route. Never points at an unmounted route (incl. /dept). */
 const ROLE_ROUTES = {
   super_admin: '/platform',
   school_admin: '/app/overview',
@@ -36,20 +36,6 @@ const ROLE_ROUTES = {
   attendance_officer: '/app/sessions',
   technical_operator: '/app/devices',
   student: '/student/enrollment',
-};
-
-export function getDefaultRoute(role) {
-  return ROLE_ROUTES[role] || FALLBACK_ROUTE;
-}
-
-export const ROLE_LABELS = {
-  super_admin: 'Platform Super Admin',
-  school_admin: 'School Admin',
-  department_admin: 'Department Admin',
-  lecturer: 'Lecturer',
-  attendance_officer: 'Attendance Officer',
-  technical_operator: 'Technical Operator',
-  student: 'Student',
 };
 
 /**
@@ -83,11 +69,58 @@ export function hasPermission(user, flag) {
   return !!getPermissions(user)[flag];
 }
 
+/**
+ * Resolve the default landing route from a ``user`` object (preferred) or a
+ * legacy role string. Never returns ``/dept`` or an unauthorized route.
+ */
+export function getDefaultRoute(userOrRole) {
+  if (!userOrRole) return FALLBACK_ROUTE;
+  if (typeof userOrRole === 'string') {
+    return ROLE_ROUTES[userOrRole] || FALLBACK_ROUTE;
+  }
+  const user = userOrRole;
+  const role = user.role;
+  if (!role) return FALLBACK_ROUTE;
+
+  // Permission-aware landing for staff whose granular flags may be narrowed.
+  if (role === 'lecturer' || role === 'attendance_officer') {
+    if (hasPermission(user, 'can_start_sessions')) return '/app/sessions';
+    if (hasPermission(user, 'can_verify_attendance')) return '/app/sessions/verification';
+    if (hasPermission(user, 'can_view_reports')) return '/app/overview/reports';
+    return '/forbidden';
+  }
+  if (role === 'technical_operator') {
+    if (hasPermission(user, 'can_manage_devices')) return '/app/devices';
+    if (hasPermission(user, 'can_manage_compliance')) return '/app/compliance';
+    return '/forbidden';
+  }
+
+  return ROLE_ROUTES[role] || FALLBACK_ROUTE;
+}
+
+export const ROLE_LABELS = {
+  super_admin: 'Platform Super Admin',
+  school_admin: 'School Admin',
+  department_admin: 'Department Admin',
+  lecturer: 'Lecturer',
+  attendance_officer: 'Attendance Officer',
+  technical_operator: 'Technical Operator',
+  student: 'Student',
+};
+
 /** Role-group route guards (kept for the existing RoleRoute API). */
 export const PLATFORM_ROLES = ['super_admin'];
 export const SCHOOL_ADMIN_ROLES = ['super_admin', 'school_admin', 'department_admin'];
-export const STAFF_ROLES = ['super_admin', 'school_admin', 'department_admin',
-                            'lecturer', 'attendance_officer', 'technical_operator'];
+/** Roles allowed into lecturer / session portal routes — technical_operator strictly excluded. */
+export const LECTURER_PORTAL_ROLES = [
+  'super_admin', 'school_admin', 'department_admin',
+  'lecturer', 'attendance_officer',
+];
+/** Legacy non-student staff roles (kept for backward compatibility; excludes technical_operator from lecturer routes). */
+export const STAFF_ROLES = [
+  'super_admin', 'school_admin', 'department_admin',
+  'lecturer', 'attendance_officer', 'technical_operator',
+];
 export const STUDENT_ROLES = ['student'];
 
 /**
@@ -119,19 +152,43 @@ export const WORKSPACE_TAB_GUARDS = {
     { key: 'records', label: 'Attendance Records', perm: 'can_override_attendance' },
   ],
   '/app/academic': [
-    { key: 'students', label: 'Students' },
-    { key: 'courses', label: 'Courses' },
-    { key: 'timetables', label: 'Timetables' },
-    { key: 'policies', label: 'Attendance Policies' },
+    { key: 'setup', label: 'Setup & Org Tree' },
+    { key: 'connectors', label: 'SMS & Sync' },
+    { key: 'roster', label: 'Roster & Bulk ZIP' },
+    { key: 'timetables', label: 'Timetables & Rooms' },
+    { key: 'policies', label: 'Policies' },
+    { key: 'staff', label: 'Staff & Invitations', perm: 'can_manage_staff' },
+  ],
+  '/academics': [
+    { key: 'setup', label: 'Setup & Org Tree' },
+    { key: 'connectors', label: 'SMS & Sync' },
+    { key: 'roster', label: 'Roster & Bulk ZIP' },
+    { key: 'timetables', label: 'Timetables & Rooms' },
+    { key: 'policies', label: 'Policies' },
+    { key: 'staff', label: 'Staff & Invitations', perm: 'can_manage_staff' },
   ],
   '/app/devices': [
     { key: 'cameras', label: 'Cameras', perm: 'can_manage_devices' },
     { key: 'classrooms', label: 'Classrooms', perm: 'can_manage_devices' },
+    { key: 'diagnostics', label: 'Diagnostics', perm: 'can_manage_devices' },
+    { key: 'integrations', label: 'Integrations', perm: 'can_manage_integrations' },
+  ],
+  '/devices': [
+    { key: 'cameras', label: 'Cameras', perm: 'can_manage_devices' },
+    { key: 'classrooms', label: 'Classrooms', perm: 'can_manage_devices' },
+    { key: 'diagnostics', label: 'Diagnostics', perm: 'can_manage_devices' },
     { key: 'integrations', label: 'Integrations', perm: 'can_manage_integrations' },
   ],
   '/app/compliance': [
-    { key: 'data-protection', label: 'Data Protection', perm: 'can_manage_compliance' },
-    { key: 'audit-logs', label: 'Audit Logs', perm: 'can_manage_compliance' },
+    { key: 'consent', label: 'Consent & Erasure', perm: 'can_manage_compliance' },
+    { key: 'reports', label: 'Reports & Eligibility', perm: 'can_view_reports' },
+    { key: 'audit-receipts', label: 'Audit Logs & Receipts', perm: 'can_manage_compliance' },
+    { key: 'system-health', label: 'System Health' },
+  ],
+  '/compliance': [
+    { key: 'consent', label: 'Consent & Erasure', perm: 'can_manage_compliance' },
+    { key: 'reports', label: 'Reports & Eligibility', perm: 'can_view_reports' },
+    { key: 'audit-receipts', label: 'Audit Logs & Receipts', perm: 'can_manage_compliance' },
     { key: 'system-health', label: 'System Health' },
   ],
 };
@@ -151,6 +208,9 @@ export function getTabsForUser(user, workspacePath) {
 export const ROUTE_GUARDS = {
   // Platform
   '/platform': { roles: PLATFORM_ROLES },
+  '/platform/approvals': { roles: PLATFORM_ROLES },
+  '/platform/invite-codes': { roles: PLATFORM_ROLES },
+  '/platform/health-webhooks': { roles: PLATFORM_ROLES },
   '/platform/applications': { roles: PLATFORM_ROLES },
   '/platform/institutions': { roles: PLATFORM_ROLES },
   '/platform/users': { roles: PLATFORM_ROLES },
@@ -162,29 +222,61 @@ export const ROUTE_GUARDS = {
   '/app/sessions': { roles: WORKSPACE_ROLES.sessions, perm: 'can_start_sessions' },
   '/app/sessions/verification': { roles: WORKSPACE_ROLES.sessions, perm: 'can_verify_attendance' },
   '/app/sessions/records': { roles: WORKSPACE_ROLES.sessions, perm: 'can_override_attendance' },
+  '/sessions': { roles: WORKSPACE_ROLES.sessions },
+  '/sessions/live': { roles: WORKSPACE_ROLES.sessions },
   '/app/academic': { roles: WORKSPACE_ROLES.academic },
+  '/app/academic/setup': { roles: WORKSPACE_ROLES.academic },
+  '/app/academic/connectors': { roles: WORKSPACE_ROLES.academic },
+  '/app/academic/roster': { roles: WORKSPACE_ROLES.academic },
   '/app/academic/students': { roles: WORKSPACE_ROLES.academic },
   '/app/academic/courses': { roles: WORKSPACE_ROLES.academic },
   '/app/academic/timetables': { roles: WORKSPACE_ROLES.academic },
   '/app/academic/policies': { roles: WORKSPACE_ROLES.academic },
   '/app/academic/staff': { roles: WORKSPACE_ROLES.academic, perm: 'can_manage_staff' },
+  '/academics': { roles: WORKSPACE_ROLES.academic },
+  '/academics/setup': { roles: WORKSPACE_ROLES.academic },
+  '/academics/connectors': { roles: WORKSPACE_ROLES.academic },
+  '/academics/integrations': { roles: WORKSPACE_ROLES.academic },
+  '/academics/roster': { roles: WORKSPACE_ROLES.academic },
+  '/academics/students': { roles: WORKSPACE_ROLES.academic },
+  '/academics/courses': { roles: WORKSPACE_ROLES.academic },
+  '/academics/timetables': { roles: WORKSPACE_ROLES.academic },
+  '/academics/policies': { roles: WORKSPACE_ROLES.academic },
+  '/academics/staff': { roles: WORKSPACE_ROLES.academic, perm: 'can_manage_staff' },
   '/app/devices': { roles: WORKSPACE_ROLES.devices },
   '/app/devices/cameras': { roles: WORKSPACE_ROLES.devices, perm: 'can_manage_devices' },
   '/app/devices/classrooms': { roles: WORKSPACE_ROLES.devices, perm: 'can_manage_devices' },
+  '/app/devices/diagnostics': { roles: WORKSPACE_ROLES.devices, perm: 'can_manage_devices' },
   '/app/devices/integrations': { roles: WORKSPACE_ROLES.devices, perm: 'can_manage_integrations' },
+  '/devices': { roles: WORKSPACE_ROLES.devices },
+  '/devices/cameras': { roles: WORKSPACE_ROLES.devices, perm: 'can_manage_devices' },
+  '/devices/classrooms': { roles: WORKSPACE_ROLES.devices, perm: 'can_manage_devices' },
+  '/devices/diagnostics': { roles: WORKSPACE_ROLES.devices, perm: 'can_manage_devices' },
+  '/devices/integrations': { roles: WORKSPACE_ROLES.devices, perm: 'can_manage_integrations' },
   '/app/compliance': { roles: WORKSPACE_ROLES.compliance, perm: 'can_manage_compliance' },
+  '/app/compliance/consent': { roles: WORKSPACE_ROLES.compliance, perm: 'can_manage_compliance' },
   '/app/compliance/data-protection': { roles: WORKSPACE_ROLES.compliance, perm: 'can_manage_compliance' },
+  '/app/compliance/reports': { roles: WORKSPACE_ROLES.compliance, perm: 'can_view_reports' },
+  '/app/compliance/audit-receipts': { roles: WORKSPACE_ROLES.compliance, perm: 'can_manage_compliance' },
   '/app/compliance/audit-logs': { roles: WORKSPACE_ROLES.compliance, perm: 'can_manage_compliance' },
   '/app/compliance/system-health': { roles: WORKSPACE_ROLES.compliance },
+  '/compliance': { roles: WORKSPACE_ROLES.compliance, perm: 'can_manage_compliance' },
+  '/compliance/consent': { roles: WORKSPACE_ROLES.compliance, perm: 'can_manage_compliance' },
+  '/compliance/data-protection': { roles: WORKSPACE_ROLES.compliance, perm: 'can_manage_compliance' },
+  '/compliance/reports': { roles: WORKSPACE_ROLES.compliance, perm: 'can_view_reports' },
+  '/compliance/audit-receipts': { roles: WORKSPACE_ROLES.compliance, perm: 'can_manage_compliance' },
+  '/compliance/audit-logs': { roles: WORKSPACE_ROLES.compliance, perm: 'can_manage_compliance' },
+  '/compliance/system-health': { roles: WORKSPACE_ROLES.compliance },
 
   // ── Legacy school-admin paths (still rendered, not advertised) ──
   '/admin': { roles: SCHOOL_ADMIN_ROLES },
+  '/admin/department': { roles: SCHOOL_ADMIN_ROLES },
   '/admin/setup': { roles: SCHOOL_ADMIN_ROLES },
   '/admin/institution': { roles: SCHOOL_ADMIN_ROLES, perm: 'can_manage_compliance' },
   '/admin/integrations': { perm: 'can_manage_integrations' },
   '/admin/policies': { roles: SCHOOL_ADMIN_ROLES },
-  '/admin/reports': { perm: 'can_view_reports' },
-  '/admin/sessions': { perm: 'can_start_sessions' },
+  '/admin/reports': { roles: LECTURER_PORTAL_ROLES, perm: 'can_view_reports' },
+  '/admin/sessions': { roles: LECTURER_PORTAL_ROLES, perm: 'can_start_sessions' },
   '/admin/students': { roles: SCHOOL_ADMIN_ROLES },
   '/admin/courses': { roles: SCHOOL_ADMIN_ROLES },
   '/admin/timetables': { roles: SCHOOL_ADMIN_ROLES },
@@ -192,8 +284,8 @@ export const ROUTE_GUARDS = {
   '/admin/embeddings': { roles: SCHOOL_ADMIN_ROLES },
   '/admin/data-protection': { perm: 'can_manage_compliance' },
   '/admin/cameras': { perm: 'can_manage_devices' },
-  '/admin/unknown-faces': { perm: 'can_verify_attendance' },
-  '/admin/attendance': { perm: 'can_verify_attendance' },
+  '/admin/unknown-faces': { roles: LECTURER_PORTAL_ROLES, perm: 'can_verify_attendance' },
+  '/admin/attendance': { roles: LECTURER_PORTAL_ROLES, perm: 'can_verify_attendance' },
   '/admin/sync-logs': { perm: 'can_manage_integrations' },
   '/admin/audit-logs': { perm: 'can_manage_compliance' },
   '/admin/system-health': { roles: SCHOOL_ADMIN_ROLES },
@@ -204,11 +296,10 @@ export const ROUTE_GUARDS = {
   '/student/attendance': { roles: STUDENT_ROLES },
   '/student/privacy': { roles: STUDENT_ROLES },
 
-  // ── Legacy lecturer / attendance-officer paths ──────────────────
-  '/lecturer': { roles: ['super_admin', 'school_admin', 'department_admin',
-                         'lecturer', 'attendance_officer'] },
-  '/lecturer/sessions': { perm: 'can_start_sessions' },
-  '/lecturer/approvals': { perm: 'can_verify_attendance' },
+  // ── Legacy lecturer / attendance-officer paths (technical_operator blocked) ──
+  '/lecturer': { roles: LECTURER_PORTAL_ROLES },
+  '/lecturer/sessions': { roles: LECTURER_PORTAL_ROLES, perm: 'can_start_sessions' },
+  '/lecturer/approvals': { roles: LECTURER_PORTAL_ROLES, perm: 'can_verify_attendance' },
 };
 
 /**
@@ -220,7 +311,7 @@ export const ROUTE_GUARDS = {
 const WORKSPACE_NAV = [
   { to: '/app/overview', label: 'Overview', icon: 'home', end: true },
   { to: '/app/sessions', label: 'Sessions', icon: 'camera', perm: 'can_start_sessions' },
-  { to: '/app/academic', label: 'Academic', icon: 'academic' },
+  { to: '/academics', label: 'Academics', icon: 'academic' },
   { to: '/app/devices', label: 'Devices', icon: 'cpu', perm: 'can_manage_devices' },
   { to: '/app/compliance', label: 'Compliance', icon: 'shield', perm: 'can_manage_compliance' },
 ];
@@ -269,10 +360,59 @@ export function getNavForUser(user) {
 
 /** Does the user satisfy a route guard ({roles, perm})? */
 export function canAccessRoute(user, guard) {
-  if (!user) return false;
+  if (!user || !guard) return false;
   if (guard.roles && !guard.roles.includes(user.role)) return false;
   if (guard.perm && !hasPermission(user, guard.perm)) return false;
   return true;
+}
+
+/**
+ * Check whether a post-login deep-link (?next=/...) is safe and allowed for
+ * this user's role/permissions. Prevents login bounce loops and accidental
+ * 403 landings on role-mismatched bookmarks.
+ */
+export function isAllowedNextPath(user, nextPath) {
+  if (!user || !nextPath || !nextPath.startsWith('/') || nextPath.startsWith('//')) {
+    return false;
+  }
+  const pathOnly = nextPath.split('?')[0];
+  // Legacy /dept and /admin/department always redirect via getDefaultRoute(user).
+  if (pathOnly === '/dept' || pathOnly.startsWith('/dept/')
+      || pathOnly === '/admin/department' || pathOnly.startsWith('/admin/department/')) {
+    return true;
+  }
+  if (pathOnly === '/pending-approval' || pathOnly === '/onboarding/pending' || pathOnly === '/forbidden') {
+    return true;
+  }
+  if (ROUTE_GUARDS[pathOnly]) {
+    return canAccessRoute(user, ROUTE_GUARDS[pathOnly]);
+  }
+  if (pathOnly === '/academics' || pathOnly.startsWith('/academics/')) {
+    return canAccessRoute(user, ROUTE_GUARDS['/academics']);
+  }
+  if (pathOnly === '/devices' || pathOnly.startsWith('/devices/')) {
+    return canAccessRoute(user, ROUTE_GUARDS['/devices']);
+  }
+  if (pathOnly === '/compliance' || pathOnly.startsWith('/compliance/')) {
+    return canAccessRoute(user, ROUTE_GUARDS['/compliance']);
+  }
+  if (pathOnly.startsWith('/platform/')) {
+    const tabKey = pathOnly.split('/')[2];
+    const tabGuard = ROUTE_GUARDS[pathOnly] || ROUTE_GUARDS['/platform'];
+    return Boolean(tabKey) && canAccessRoute(user, tabGuard);
+  }
+  if (pathOnly.startsWith('/sessions/')) {
+    return canAccessRoute(user, ROUTE_GUARDS['/sessions']);
+  }
+  // Check parent workspace prefix (e.g. /app/sessions/verification → /app/sessions).
+  const segments = pathOnly.split('/').filter(Boolean);
+  if (segments.length >= 2) {
+    const parentKey = `/${segments[0]}/${segments[1]}`;
+    if (ROUTE_GUARDS[parentKey]) {
+      return canAccessRoute(user, ROUTE_GUARDS[parentKey]);
+    }
+  }
+  return false;
 }
 
 export default ROLE_ROUTES;

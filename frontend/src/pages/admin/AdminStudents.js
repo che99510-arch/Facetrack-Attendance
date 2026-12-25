@@ -1,6 +1,6 @@
 import React, { useEffect, useState } from 'react';
 import { MagnifyingGlassIcon, CpuChipIcon } from '@heroicons/react/24/outline';
-import api from '../../services/api';
+import api, { extractApiErrorSync } from '../../services/api';
 import LoadingSpinner from '../../components/common/LoadingSpinner';
 import toast from 'react-hot-toast';
 
@@ -10,6 +10,8 @@ export default function AdminStudents() {
   const [search, setSearch] = useState('');
   const [page, setPage] = useState(1);
   const [totalPages, setTotalPages] = useState(1);
+  const [trainingAll, setTrainingAll] = useState(false);
+  const [trainingId, setTrainingId] = useState(null);
 
   const fetchStudents = (q = '', p = 1) => {
     setLoading(true);
@@ -18,17 +20,39 @@ export default function AdminStudents() {
         setStudents(r.data.data.results);
         setTotalPages(r.data.data.total_pages);
       })
+      .catch(err => {
+        toast.error(extractApiErrorSync(err, 'Failed to load students'));
+      })
       .finally(() => setLoading(false));
   };
 
   useEffect(() => { fetchStudents(search, page); }, [search, page]);
 
-  const handleTrainEmbedding = async (studentId, name) => {
+  const handleTrainAll = async () => {
+    if (trainingAll) return;
+    setTrainingAll(true);
     try {
-      await api.post(`/embeddings/train/${studentId}/`);
-      toast.success(`Embedding training queued for ${name}`);
-    } catch {
-      toast.error('Failed to queue training');
+      const r = await api.post('/embeddings/train/');
+      const payload = r.data?.data || r.data || {};
+      toast.success(payload.message || 'Full embedding training job queued');
+    } catch (err) {
+      toast.error(extractApiErrorSync(err, 'Failed to queue embedding training'));
+    } finally {
+      setTrainingAll(false);
+    }
+  };
+
+  const handleTrainEmbedding = async (studentId, name) => {
+    if (trainingId) return;
+    setTrainingId(studentId);
+    try {
+      const r = await api.post(`/embeddings/train/${studentId}/`);
+      const payload = r.data?.data || r.data || {};
+      toast.success(payload.message || `Embedding training queued for ${name}`);
+    } catch (err) {
+      toast.error(extractApiErrorSync(err, 'Failed to queue training'));
+    } finally {
+      setTrainingId(null);
     }
   };
 
@@ -36,9 +60,19 @@ export default function AdminStudents() {
     <div className="space-y-6">
       <div className="flex items-center justify-between">
         <h1 className="text-2xl font-bold text-white">Students</h1>
-        <button onClick={() => api.post('/embeddings/train/')}
-          className="btn-primary flex items-center gap-2 text-sm">
-          <CpuChipIcon className="w-4 h-4" /> Train All Embeddings
+        <button
+          type="button"
+          onClick={handleTrainAll}
+          disabled={trainingAll}
+          aria-busy={trainingAll}
+          className="btn-primary flex items-center gap-2 text-sm disabled:opacity-60 disabled:cursor-not-allowed"
+        >
+          {trainingAll ? (
+            <span className="w-4 h-4 border-2 border-white border-t-transparent rounded-full animate-spin" />
+          ) : (
+            <CpuChipIcon className="w-4 h-4" />
+          )}
+          {trainingAll ? 'Queueing training…' : 'Train All Embeddings'}
         </button>
       </div>
 
@@ -85,10 +119,12 @@ export default function AdminStudents() {
                   </td>
                   <td className="px-4 py-3">
                     <button
+                      type="button"
                       onClick={() => handleTrainEmbedding(s.id, s.full_name)}
-                      className="text-xs text-primary-400 hover:text-primary-300 transition-colors"
+                      disabled={!!trainingId || trainingAll}
+                      className="text-xs text-primary-400 hover:text-primary-300 transition-colors disabled:opacity-50"
                     >
-                      Retrain
+                      {trainingId === s.id ? 'Queueing…' : 'Retrain'}
                     </button>
                   </td>
                 </tr>

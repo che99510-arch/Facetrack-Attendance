@@ -54,6 +54,11 @@ class CourseRegistration(models.Model):
     semester = models.CharField(max_length=50)
     academic_year = models.CharField(max_length=20)
     external_id = models.CharField(max_length=100, blank=True)
+    section_slot = models.ForeignKey(
+        'timetables.SectionSlot', on_delete=models.SET_NULL,
+        null=True, blank=True, related_name='course_registrations')
+    status = models.CharField(max_length=20, default='enrolled')
+    metadata = models.JSONField(default=dict, blank=True)
     registered_at = models.DateTimeField(auto_now_add=True)
 
     class Meta:

@@ -1,0 +1,2 @@
+# Load-test only — NOT part of the production install.
+locust==2.24.1

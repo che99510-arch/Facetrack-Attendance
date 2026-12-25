@@ -3,6 +3,7 @@ import { NavLink, useLocation, useNavigate } from 'react-router-dom';
 import { useSelector, useDispatch } from 'react-redux';
 import { toggleSidebar } from '../../store/slices/uiSlice';
 import { logout } from '../../store/slices/authSlice';
+import { LogoMark } from '../common/Logo';
 import {
   getNavForUser, ROLE_LABELS, WORKSPACE_TAB_GUARDS,
 } from '../../utils/roleRoutes';
@@ -41,6 +42,15 @@ const ICONS = {
 const TAB_PATHS = Object.keys(WORKSPACE_TAB_GUARDS);
 
 function matchesTabChild(pathname, to) {
+  if (to === '/academics' && (pathname === '/academics' || pathname.startsWith('/academics/') || pathname.startsWith('/app/academic'))) {
+    return true;
+  }
+  if (to === '/app/devices' && (pathname === '/devices' || pathname.startsWith('/devices/'))) {
+    return true;
+  }
+  if (to === '/app/compliance' && (pathname === '/compliance' || pathname.startsWith('/compliance/'))) {
+    return true;
+  }
   return TAB_PATHS.some(base => base === to && pathname.startsWith(`${base}/`));
 }
 
@@ -70,15 +80,7 @@ export default function Sidebar() {
 
       {/* Logo */}
       <div className="flex items-center h-16 px-4 border-b border-slate-800">
-        <div className="w-8 h-8 bg-primary-600 rounded-lg flex items-center justify-center flex-shrink-0">
-          <svg className="w-5 h-5 text-white" fill="none" viewBox="0 0 24 24" stroke="currentColor">
-            <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2}
-              d="M15 12a3 3 0 11-6 0 3 3 0 016 0z" />
-            <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2}
-              d="M2.458 12C3.732 7.943 7.523 5 12 5c4.478 0 8.268 2.943 9.542 7
-                 -1.274 4.057-5.064 7-9.542 7-4.477 0-8.268-2.943-9.542-7z" />
-          </svg>
-        </div>
+        <LogoMark className="w-8 h-8 flex-shrink-0" />
         {sidebarOpen && (
           <span className="ml-3 font-bold text-white text-lg">FaceTrack</span>
         )}

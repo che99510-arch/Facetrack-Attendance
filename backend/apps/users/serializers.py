@@ -15,19 +15,66 @@ STAFF_CREATABLE_ROLES = (
 ALL_ROLES = ('super_admin',) + STAFF_CREATABLE_ROLES + ('student',)
 
 
+MFA_REQUIRED_ROLES = ('super_admin', 'school_admin')
+
+
 class UserSerializer(serializers.ModelSerializer):
     full_name = serializers.ReadOnlyField()
     permissions = serializers.SerializerMethodField()
+    institution_status = serializers.SerializerMethodField()
+    institution_name = serializers.SerializerMethodField()
+    department_id = serializers.SerializerMethodField()
+    department_name = serializers.SerializerMethodField()
+    mfa_required = serializers.SerializerMethodField()
+    mfa_setup_required = serializers.SerializerMethodField()
 
     class Meta:
         model = User
         fields = ['id', 'email', 'username', 'first_name', 'last_name',
-                  'full_name', 'role', 'institution', 'is_active',
-                  'is_verified', 'mfa_enabled', 'permissions', 'created_at']
-        read_only_fields = ['id', 'created_at']
+                  'full_name', 'role', 'institution', 'institution_status',
+                  'institution_name', 'department_id', 'department_name',
+                  'is_active', 'is_verified',
+                  'mfa_enabled', 'mfa_required', 'mfa_setup_required',
+                  'permissions', 'created_at']
+        read_only_fields = [
+            'id', 'created_at', 'institution_status', 'institution_name',
+            'department_id', 'department_name',
+            'mfa_required', 'mfa_setup_required',
+        ]
 
     def get_permissions(self, obj):
         return obj.permission_map()
+
+    def _membership_department(self, obj):
+        if getattr(obj, 'role', None) != 'department_admin':
+            return None
+        if not getattr(obj, 'institution_id', None):
+            return None
+        from apps.institutions.models import InstitutionMembership
+        membership = InstitutionMembership.objects.filter(
+            user=obj, institution_id=obj.institution_id).select_related(
+            'department').first()
+        return membership.department if membership else None
+
+    def get_department_id(self, obj):
+        dept = self._membership_department(obj)
+        return str(dept.id) if dept else None
+
+    def get_department_name(self, obj):
+        dept = self._membership_department(obj)
+        return dept.name if dept else None
+
+    def get_institution_status(self, obj):
+        return obj.institution.status if obj.institution_id else None
+
+    def get_institution_name(self, obj):
+        return obj.institution.name if obj.institution_id else None
+
+    def get_mfa_required(self, obj):
+        return obj.role in MFA_REQUIRED_ROLES
+
+    def get_mfa_setup_required(self, obj):
+        return obj.role in MFA_REQUIRED_ROLES and not obj.mfa_enabled
 
 
 class UserCreateSerializer(serializers.ModelSerializer):
@@ -90,4 +137,6 @@ class ChangePasswordSerializer(serializers.Serializer):
     def validate(self, attrs):
         if attrs['new_password'] != attrs['confirm_password']:
             raise serializers.ValidationError({'confirm_password': 'Passwords do not match.'})
+        if attrs['new_password'] == attrs['old_password']:
+            raise serializers.ValidationError({'new_password': 'The new password must differ from the current one.'})
         return attrs

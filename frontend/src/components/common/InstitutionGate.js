@@ -1,50 +1,44 @@
-import React, { useEffect, useState } from 'react';
-import { Navigate, Outlet, useLocation } from 'react-router-dom';
-import { useSelector } from 'react-redux';
+import { useEffect } from 'react';
+import { Outlet } from 'react-router-dom';
+import { useDispatch, useSelector } from 'react-redux';
 import api from '../../services/api';
-import LoadingSpinner from './LoadingSpinner';
+import { setInstitutionApplication } from '../../store/slices/authSlice';
 
 /**
- * Stage 3 — institution lifecycle gate.
+ * Institution lifecycle status loader.
  *
- * A signed-in user belonging to an institution that is not yet operational
- * (intake / pending approval / proof verified / approved-but-not-activated,
- * or rejected / suspended / expired) is redirected to the pending screen.
- * The backend enforces the same rule (facetrack.tenancy.require_institution);
- * this is purely the UX half of it so staff never land on empty dashboards.
+ * Fetches the signed-in user's institution application status once and stores
+ * it in Redux (`auth.institutionApplication`) so DashboardLayout, Overview,
+ * and AdminDashboard display clear PENDING_APPROVAL / SUSPENDED banners.
  *
- * Platform admins (super_admin) are exempt — they operate across tenants.
+ * Platform admins (super_admin) are exempt. We intentionally do NOT force-
+ * redirect users out of their dashboard shell into /pending-approval — doing
+ * so caused redirect loops (e.g. clicking "Sign in with another account" on
+ * /pending-approval bounced right back). The backend enforces operational
+ * locks on write endpoints while the UI surfaces clear status banners.
  */
 export default function InstitutionGate() {
+  const dispatch = useDispatch();
   const { user } = useSelector((s) => s.auth);
-  const location = useLocation();
-  const [state, setState] = useState('checking');
 
   useEffect(() => {
     if (!user || user.role === 'super_admin' || !user.institution) {
-      setState('operational');
-      return;
+      dispatch(setInstitutionApplication(null));
+      return undefined;
     }
     let cancelled = false;
     api.get('/register/application/')
       .then(({ data }) => {
         if (cancelled) return;
-        const payload = data.data || data;
-        setState(payload.is_operational === false ? 'pending' : 'operational');
+        const payload = data?.data !== undefined ? data.data : data;
+        dispatch(setInstitutionApplication(payload));
       })
       .catch(() => {
-        // If the status probe fails, don't block the app — let the backend
-        // decide on the actual API call.
-        if (!cancelled) setState('operational');
+        // If the status probe fails (or user has no application row), keep
+        // whatever institution_status came from /users/me/ and never block the app.
       });
     return () => { cancelled = true; };
-  }, [user]);
+  }, [user?.id, user?.institution, user?.role, dispatch]);
 
-  if (state === 'checking') {
-    return <LoadingSpinner className="h-64" />;
-  }
-  if (state === 'pending' && location.pathname !== '/pending-approval') {
-    return <Navigate to="/pending-approval" replace />;
-  }
   return <Outlet />;
 }

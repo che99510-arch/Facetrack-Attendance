@@ -23,7 +23,11 @@ class StudentAttendanceHistoryView(APIView):
 
         records = AttendanceRecord.objects.filter(
             student=student,
-            status__in=['approved', 'synchronized']
+            status__in=[
+                AttendanceRecord.Status.PRESENT,
+                AttendanceRecord.Status.LATE,
+                AttendanceRecord.Status.LEFT_EARLY,
+            ],
         ).select_related('course', 'session').order_by('-session__session_date')
 
         serializer = AttendanceRecordSerializer(records, many=True)
@@ -45,17 +49,24 @@ class StudentAttendanceByCourseView(APIView):
         records = AttendanceRecord.objects.filter(
             student=student,
             course_id=course_id,
-            status__in=['approved', 'synchronized']
+            status__in=[
+                AttendanceRecord.Status.PRESENT,
+                AttendanceRecord.Status.LATE,
+                AttendanceRecord.Status.LEFT_EARLY,
+            ],
         ).select_related('course', 'session').order_by('-session__session_date')
 
         # Calculate attendance summary
         from apps.sessions.models import AttendanceSession
         total_sessions = AttendanceSession.objects.filter(
             course_id=course_id,
-            status__in=['approved', 'closed']
+            status__in=['approved', 'finalized', 'closed']
         ).count()
 
-        attended = records.count()
+        attended = sum(
+            1 for r in records
+            if r.status in (AttendanceRecord.Status.PRESENT, AttendanceRecord.Status.LATE)
+        )
         rate = round((attended / total_sessions * 100) if total_sessions > 0 else 0, 1)
 
         return Response({
@@ -169,9 +180,11 @@ class StudentAttendanceStatusView(APIView):
             return Response({
                 'session_id': str(session_id),
                 'status': record.status,
-                'detected_at': record.detected_at,
-                'approved_at': record.approved_at,
-                'confidence_score': record.confidence_score,
+                'first_seen_at': record.first_seen_at,
+                'last_seen_at': record.last_seen_at,
+                'updated_at': record.updated_at,
+                'attendance_percentage': record.attendance_percentage,
+                'is_overridden': record.is_overridden,
             })
         except AttendanceRecord.DoesNotExist:
             return Response({

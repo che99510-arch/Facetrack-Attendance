@@ -61,17 +61,25 @@ class FinalizationService:
             if obs.verification_state == 'unverified' and obs.source == 'auto_low':
                 pending_by_student[sid] = True
 
-        # All registered students for this session's course
-        registrations = CourseRegistration.objects.filter(
-            course=session.course,
-            institution=session.institution,
-        ).select_related('student')
+        # Use frozen session roster snapshot when present so later SMS syncs
+        # cannot retroactively alter finalized attendance. Fall back to live
+        # CourseRegistration only for legacy sessions without a snapshot.
+        from apps.sessions.services import SessionRosterService
+        frozen_snapshots = SessionRosterService.get_frozen_students(session)
+        if frozen_snapshots is not None:
+            roster_students = [(snap.student, snap) for snap in frozen_snapshots]
+        else:
+            registrations = CourseRegistration.objects.filter(
+                course=session.course,
+                institution=session.institution,
+                status='enrolled',
+            ).select_related('student')
+            roster_students = [(reg.student, None) for reg in registrations]
 
         records_created = 0
         records_updated = 0
 
-        for reg in registrations:
-            student = reg.student
+        for student, snap in roster_students:
             sid = str(student.id)
             student_obs = obs_by_student.get(sid, [])
 
@@ -136,15 +144,43 @@ class FinalizationService:
             else:
                 records_updated += 1
 
-        # Lock the session
+        # Lock the session and keep summary counters in sync with finalized records
         session.status = AttendanceSession.Status.FINALIZED
         session.end_time = session.end_time or session_end
-        session.save(update_fields=['status', 'end_time'])
+        session.total_approved = AttendanceRecord.objects.filter(
+            session=session,
+            status__in=[AttendanceRecord.Status.PRESENT, AttendanceRecord.Status.LATE],
+        ).count()
+        session.save(update_fields=['status', 'end_time', 'total_approved'])
+
+        # Issue immutable versioned receipt (v1) for finalized session
+        receipt_summary = None
+        try:
+            from apps.audit.receipts import SessionReceiptService
+            receipt = SessionReceiptService.issue_receipt(
+                session,
+                receipt_type='session_finalization',
+                issued_by=finalized_by,
+                reason='Session attendance finalized',
+            )
+            receipt_summary = {
+                'id': str(receipt.id),
+                'receipt_number': receipt.receipt_number,
+                'version': receipt.version,
+                'canonical_hash': receipt.canonical_hash,
+                'signature_algorithm': receipt.signature_algorithm,
+                'supersedes_receipt_id': (
+                    str(receipt.supersedes_receipt_id) if receipt.supersedes_receipt_id else None
+                ),
+            }
+        except Exception as e:
+            logger.warning(f'Session receipt issuance failed during finalization: {e}')
 
         result = {
             'session_id': str(session.id),
             'records_created': records_created,
             'records_updated': records_updated,
+            'receipt': receipt_summary,
         }
 
         # Email summary to lecturer (async, never blocks finalization)

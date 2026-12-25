@@ -152,6 +152,56 @@ class AcademicLevelListView(_ReferenceReadAdminWrite, generics.ListCreateAPIView
         serializer.save(institution=institution)
 
 
+class OrgNodeReadOnlyListView(APIView):
+    """
+    GET /api/v1/institutions/org-nodes/ — strictly READ-ONLY OrgNode hierarchy/filter tree
+    (Faculty -> Department -> AcademicLevel).
+
+    Supports filters: ?tree=1, ?node_type=faculty|department|level,
+    ?parent_id=..., ?faculty_id=..., ?department_id=..., ?search=...
+    """
+    http_method_names = ['get', 'head', 'options']
+
+    def get_permissions(self):
+        return [IsAuthenticatedUser()]
+
+    def get(self, request):
+        from apps.integration.canonical import build_readonly_org_nodes
+        from apps.integration.canonical_serializers import OrgNodeSerializer
+
+        institution = resolve_institution(request)
+        if institution is None:
+            return Response({'count': 0, 'read_only': True, 'results': [], 'tree': []})
+
+        qp = request.query_params
+        as_tree = str(qp.get('tree', '')).lower() in ('1', 'true', 'yes')
+        nodes = build_readonly_org_nodes(
+            institution=institution,
+            node_type=qp.get('node_type'),
+            parent_id=qp.get('parent_id'),
+            faculty_id=qp.get('faculty_id'),
+            department_id=qp.get('department_id'),
+            search=qp.get('search'),
+            as_tree=as_tree,
+        )
+        flat_nodes = build_readonly_org_nodes(
+            institution=institution,
+            node_type=qp.get('node_type'),
+            parent_id=qp.get('parent_id'),
+            faculty_id=qp.get('faculty_id'),
+            department_id=qp.get('department_id'),
+            search=qp.get('search'),
+            as_tree=False,
+        )
+        return Response({
+            'read_only': True,
+            'hierarchy': ['faculty', 'department', 'level'],
+            'count': len(flat_nodes),
+            'results': OrgNodeSerializer(nodes, many=True).data if as_tree else flat_nodes,
+            'tree': nodes if as_tree else build_readonly_org_nodes(institution=institution, as_tree=True),
+        })
+
+
 class InstitutionMembershipListView(generics.ListCreateAPIView):
     """
     List institution memberships. Membership creation is **invitation-only**

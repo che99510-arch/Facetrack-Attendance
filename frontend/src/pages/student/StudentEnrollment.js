@@ -4,7 +4,7 @@ import {
   CheckCircleIcon, ExclamationTriangleIcon, CameraIcon,
   ArrowPathIcon, ShieldCheckIcon,
 } from '@heroicons/react/24/outline';
-import api from '../../services/api';
+import api, { extractApiErrorSync } from '../../services/api';
 import LoadingSpinner from '../../components/common/LoadingSpinner';
 
 /**
@@ -33,7 +33,7 @@ export default function StudentEnrollment() {
     setError(null);
     api.get('/student/enrollment/')
       .then(res => setState(res.data.data))
-      .catch(err => setError(err.response?.data?.error?.detail || 'Could not load enrollment status.'))
+      .catch(err => setError(extractApiErrorSync(err, 'Could not load enrollment status.')))
       .finally(() => setLoading(false));
   };
 
@@ -50,7 +50,7 @@ export default function StudentEnrollment() {
       });
       load();
     } catch (err) {
-      setFailure(err.response?.data?.error?.detail || 'Could not record consent.');
+      setFailure(extractApiErrorSync(err, 'Could not record consent.'));
     } finally {
       setBusy(false);
     }
@@ -82,8 +82,7 @@ export default function StudentEnrollment() {
       if (fileRef.current) fileRef.current.value = '';
       load();
     } catch (err) {
-      const detail = err.response?.data?.error?.detail;
-      setFailure(detail || 'Photo could not be enrolled. Please try again.');
+      setFailure(extractApiErrorSync(err, 'Photo could not be enrolled. Please try again.'));
     } finally {
       setBusy(false);
     }

@@ -54,7 +54,7 @@ export default function LecturerDashboard() {
           </h3>
           <div className="space-y-3">
             {activeSessions.map(session => (
-              <Link key={session.id} to={`/lecturer/sessions/${session.id}`}
+              <Link key={session.id} to={`/sessions/${session.id}`}
                 className="flex items-center justify-between bg-slate-800 hover:bg-slate-700
                            rounded-lg px-4 py-3 transition-colors">
                 <div>
@@ -83,7 +83,7 @@ export default function LecturerDashboard() {
         </div>
         <div className="space-y-2">
           {recentSessions.map(session => (
-            <Link key={session.id} to={`/lecturer/sessions/${session.id}`}
+            <Link key={session.id} to={`/sessions/${session.id}`}
               className="flex items-center justify-between bg-slate-800 hover:bg-slate-700
                          rounded-lg px-4 py-3 transition-colors">
               <div>

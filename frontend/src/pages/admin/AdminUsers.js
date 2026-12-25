@@ -1,6 +1,7 @@
 import React, { useEffect, useState } from 'react';
 import api from '../../services/api';
 import LoadingSpinner from '../../components/common/LoadingSpinner';
+import InvitationPanel from '../../components/admin/InvitationPanel';
 
 export default function AdminUsers() {
   const [users, setUsers] = useState([]);
@@ -15,6 +16,7 @@ export default function AdminUsers() {
   return (
     <div className="space-y-6">
       <h1 className="text-2xl font-bold text-white">Users</h1>
+      <InvitationPanel />
       {loading ? <LoadingSpinner className="h-48" /> : (
         <div className="card p-0 overflow-hidden">
           <table className="w-full text-sm">

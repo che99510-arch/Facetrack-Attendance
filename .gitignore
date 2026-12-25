@@ -9,6 +9,8 @@ env/
 # Django
 db.sqlite3
 db.sqlite3-journal
+db.sqlite3-wal
+db.sqlite3-shm
 media/
 staticfiles/
 logs/
@@ -30,3 +32,7 @@ frontend/dist/
 # OS
 .DS_Store
 Thumbs.db
+
+# Load-test run artifacts (CSVs); the recorded baseline lives in loadtest/README.md
+loadtest/*.csv
+loadtest/__pycache__/

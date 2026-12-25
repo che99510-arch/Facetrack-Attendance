@@ -1,16 +1,16 @@
 import React, { useEffect, useState } from 'react';
 import toast from 'react-hot-toast';
-import api from '../../services/api';
+import api, { extractApiErrorSync } from '../../services/api';
 import { ShieldCheckIcon } from '@heroicons/react/24/outline';
 
 /**
- * MFA enrolment / management panel (Stage 3).
+ * MFA enrolment / management panel (Stage 3 + Phase 2 Profile Modal support).
  * - Shows current MFA state
  * - Starts enrolment → QR code + manual secret → confirm with 6-digit code
  * - Displays one-time recovery codes
  * - Disable / regenerate recovery codes (password re-entry required)
  */
-export default function MfaSettings() {
+export default function MfaSettings({ compact = false, onStatusChange }) {
   const [status, setStatus] = useState(null);
   const [loading, setLoading] = useState(true);
   const [step, setStep] = useState('idle'); // idle | enrol | recovery
@@ -23,9 +23,13 @@ export default function MfaSettings() {
   const loadStatus = async () => {
     try {
       const { data } = await api.get('/auth/mfa/status/');
-      setStatus(data.data || data);
+      const next = data.data || data;
+      setStatus(next);
+      if (onStatusChange) onStatusChange(next);
     } catch (_) {
-      setStatus({ mfa_enabled: false, mfa_required: false, recovery_codes_remaining: 0 });
+      const fallback = { mfa_enabled: false, mfa_required: false, recovery_codes_remaining: 0 };
+      setStatus(fallback);
+      if (onStatusChange) onStatusChange(fallback);
     } finally {
       setLoading(false);
     }
@@ -102,11 +106,15 @@ export default function MfaSettings() {
   };
 
   if (loading) {
-    return <div className="card text-sm text-slate-400">Loading MFA status…</div>;
+    return (
+      <div className={compact ? 'text-xs text-slate-400 py-2' : 'card text-sm text-slate-400'}>
+        Loading MFA status…
+      </div>
+    );
   }
 
   return (
-    <div className="card space-y-4">
+    <div className={compact ? 'rounded-xl border border-slate-800 bg-slate-950/60 p-4 space-y-4' : 'card space-y-4'}>
       <div className="flex items-center gap-2">
         <ShieldCheckIcon className={`w-5 h-5 ${status?.mfa_enabled ? 'text-green-400' : 'text-slate-400'}`} />
         <h3 className="text-sm font-semibold text-slate-200">Two-factor authentication</h3>

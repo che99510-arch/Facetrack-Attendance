@@ -2,7 +2,7 @@ import React from 'react';
 import { Navigate, Outlet } from 'react-router-dom';
 import { useSelector } from 'react-redux';
 import {
-  getDefaultRoute, FALLBACK_ROUTE, hasPermission,
+  FALLBACK_ROUTE, hasPermission,
 } from '../../utils/roleRoutes';
 
 /**
@@ -12,9 +12,10 @@ import {
  *   <RoleRoute perm="can_manage_staff" />
  *   <RoleRoute roles={SCHOOL_ADMIN_ROLES} perm="can_manage_compliance" />
  *
- * When the signed-in user is not allowed here they are sent to their own
- * landing page (never back into the same guarded tree), or to /login when
- * there is no user at all.
+ * Unauthenticated visitors are sent to /login. Authenticated users who lack
+ * the required role or permission are sent to /forbidden (which is outside
+ * RoleRoute and offers a direct link to getDefaultRoute(user)), preventing
+ * silent redirect loops and giving clear access-denied feedback.
  */
 export default function RoleRoute({ roles, perm }) {
   const { user } = useSelector(s => s.auth);
@@ -26,7 +27,7 @@ export default function RoleRoute({ roles, perm }) {
   const permOk = !perm || hasPermission(user, perm);
 
   if (!roleOk || !permOk) {
-    return <Navigate to={getDefaultRoute(user.role)} replace />;
+    return <Navigate to="/forbidden" replace />;
   }
   return <Outlet />;
 }

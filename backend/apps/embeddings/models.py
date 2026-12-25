@@ -114,11 +114,15 @@ class BiometricConsent(models.Model):
     def grant(self, recorded_by=None, policy_version=None, policy_text=None):
         """Record consent against the given (or current) policy version."""
         from django.utils import timezone
-        from .consent_policy import current_policy
+        from .consent_policy import current_policy, get_policy
         if policy_version is None:
             policy = current_policy()
             policy_version = policy['version']
             policy_text = policy_text or policy['text']
+        elif policy_text is None:
+            policy = get_policy(policy_version)
+            if policy:
+                policy_text = policy['text']
         self.state = self.ConsentState.GRANTED
         self.granted_at = timezone.now()
         self.withdrawn_at = None
@@ -336,7 +340,10 @@ class DataDeletionReceipt(models.Model):
     deleted_photos = models.PositiveIntegerField(default=0)
     deleted_other = models.JSONField(
         default=dict, blank=True,
-        help_text='Counts of other erased records, e.g. {"notifications": 3}')
+        help_text='Counts of other erased records and anonymized totals summary')
+    anonymized_historical_totals = models.JSONField(
+        default=dict, blank=True,
+        help_text='Preserved anonymized historical attendance totals (no PII)')
     note = models.TextField(blank=True)
     created_at = models.DateTimeField(auto_now_add=True)
 

@@ -272,6 +272,8 @@ def other_connection(db, other_inst):
 PUBLIC_ROUTES = {
     'api/v1/register/',
     'api/v1/register/verify/<str:token>/',
+    'api/v1/register/resend-verification/',
+    'api/v1/register/invite-codes/<str:code>/',
     'api/v1/register/proof/',
     'api/v1/register/invitations/<str:token>/',
     'api/v1/register/invitations/<str:token>/accept/',
@@ -292,6 +294,13 @@ CAMERA_KEY_ROUTES = {
     'api/v1/cameras/<uuid:pk>/heartbeat/': 'post',
 }
 
+#: HMAC-signed inbound SMS webhook: no JWT — authenticated by the
+#: X-FaceTrack-Signature header instead (unknown connection UUIDs 404 without
+#: revealing anything; known connections without a valid signature 401).
+SIGNATURE_ROUTES = {
+    'api/v1/integration/connections/<uuid:pk>/inbound-webhook/': 'post',
+}
+
 
 def _fill(path):
     """Replace URL converters with concrete sample values."""
@@ -302,7 +311,9 @@ def _fill(path):
     path = path.replace('<uuid:dept_id>', str(uuid.uuid4()))
     path = path.replace('<uuid:job_id>', str(uuid.uuid4()))
     path = path.replace('<uuid:session_id>', str(uuid.uuid4()))
+    path = path.replace('<uuid:file_id>', str(uuid.uuid4()))
     path = path.replace('<str:token>', 'not-a-real-token')
+    path = path.replace('<str:code>', 'not-a-real-code')
     path = path.replace('<str:receipt_number>', 'RCPT-NOPE')
     return '/' + path
 
@@ -354,6 +365,8 @@ class TestAnonymousAccessMatrix:
                 continue
             if path in CAMERA_KEY_ROUTES:
                 continue
+            if path in SIGNATURE_ROUTES:
+                continue
             for method in methods:
                 if method in ('get', 'head', 'options'):
                     r = api.get(_fill(path))
@@ -384,6 +397,17 @@ class TestAnonymousAccessMatrix:
                 r = api.post(url, {}, format='json')
             assert r.status_code != 401, f'{method.upper()} {url} -> 401'
             assert r.status_code != 500, f'{method.upper()} {url} -> 500'
+
+    def test_sms_webhook_route_requires_hmac_signature_not_jwt(self, api):
+        """Inbound SMS webhook reveals nothing to anonymous callers."""
+        for path, method in SIGNATURE_ROUTES.items():
+            url = _fill(path)
+            assert method == 'post'
+            r = api.post(url, {'event': 'student.upserted', 'data': {}},
+                         format='json')
+            # Unknown connection UUID -> 404 (never 200/500, and no JWT 401
+            # because HMAC — not JWT — is this route's credential).
+            assert r.status_code == 404, f'{path} -> {r.status_code}'
 
     def test_camera_edge_routes_require_camera_key_not_jwt(self, api):
         """Edge-agent routes reject anonymous calls with 403 (not 401)."""

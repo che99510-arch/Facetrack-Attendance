@@ -14,6 +14,9 @@ api_v1_patterns = [
     # Institutions (multi-tenancy core)
     path('institutions/', include('apps.institutions.urls')),
 
+    # Platform Super Admin Console (Phase 6 — strictly super_admin, zero silent impersonation)
+    path('platform/', include(__import__('apps.institutions.urls', fromlist=['platform_urlpatterns']).platform_urlpatterns)),
+
     # Authentication
     path('auth/', include('apps.authentication.urls')),
 
@@ -49,6 +52,9 @@ api_v1_patterns = [
 
     # Integration (School System)
     path('integration/', include('apps.integration.urls')),
+
+    # Academic & Canonical Sync Hub (Phase 3)
+    path('academics/', include('apps.integration.academic_urls')),
 
     # Student APIs (consumed by existing school portal)
     path('student/', include('apps.student_api.urls')),

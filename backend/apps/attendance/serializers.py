@@ -6,15 +6,25 @@ from apps.courses.serializers import CourseSerializer
 
 class AttendanceObservationSerializer(serializers.ModelSerializer):
     student_detail = StudentListSerializer(source='student', read_only=True)
+    session_course_code = serializers.CharField(source='session.course.course_code', read_only=True)
+    enrolled_in_roster = serializers.SerializerMethodField()
 
     class Meta:
         model = AttendanceObservation
         fields = [
-            'id', 'session', 'student', 'student_detail', 'observed_at',
+            'id', 'session', 'session_course_code', 'student', 'student_detail',
+            'enrolled_in_roster', 'observed_at',
             'confidence_score', 'source', 'verification_state',
             'verified_by', 'verified_at', 'created_at',
         ]
         read_only_fields = ['id', 'created_at', 'verified_at']
+
+    def get_enrolled_in_roster(self, obj):
+        from apps.sessions.models import SessionRosterSnapshot
+        return SessionRosterSnapshot.objects.filter(
+            session_id=obj.session_id,
+            student_id=obj.student_id,
+        ).exists()
 
 
 class PresenceIntervalSerializer(serializers.ModelSerializer):
@@ -35,17 +45,34 @@ class PresenceIntervalSerializer(serializers.ModelSerializer):
 class AttendanceRecordSerializer(serializers.ModelSerializer):
     student_detail = StudentListSerializer(source='student', read_only=True)
     course_detail = CourseSerializer(source='course', read_only=True)
+    session_date = serializers.DateField(source='session.session_date', read_only=True)
+    course_code = serializers.CharField(source='course.course_code', read_only=True)
+    student_display_name = serializers.SerializerMethodField()
+    student_code = serializers.SerializerMethodField()
 
     class Meta:
         model = AttendanceRecord
         fields = [
-            'id', 'session', 'student', 'student_detail', 'course', 'course_detail',
+            'id', 'session', 'session_date', 'student', 'student_detail',
+            'student_display_name', 'student_code',
+            'is_anonymized', 'anonymized_label',
+            'course', 'course_code', 'course_detail',
             'status', 'attended_seconds', 'eligible_seconds', 'attendance_percentage',
             'first_seen_at', 'last_seen_at', 'recognition_method',
             'sync_status', 'synchronized_at', 'sync_reference_id',
             'is_overridden', 'created_at', 'updated_at',
         ]
         read_only_fields = ['id', 'created_at', 'updated_at']
+
+    def get_student_display_name(self, obj):
+        if obj.is_anonymized or obj.student_id is None:
+            return obj.anonymized_label or 'Anonymized Student'
+        return obj.student.full_name
+
+    def get_student_code(self, obj):
+        if obj.is_anonymized or obj.student_id is None:
+            return obj.anonymized_label or 'ANONYMIZED'
+        return obj.student.student_id
 
 
 class AttendancePolicySerializer(serializers.ModelSerializer):
@@ -57,6 +84,8 @@ class AttendancePolicySerializer(serializers.ModelSerializer):
             'early_departure_minutes', 'absence_gap_seconds',
             'min_presence_ratio', 'min_eligibility_percent',
             'high_confidence_threshold', 'low_confidence_threshold',
+            'match_margin_threshold', 'dedup_window_seconds',
+            'flag_unenrolled_matches',
             'is_active', 'created_at', 'updated_at',
         ]
         read_only_fields = ['id', 'created_at', 'updated_at']

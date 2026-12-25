@@ -49,68 +49,35 @@ def _resolve_active_session(session_id):
         return None
 
 
-def _handle_frame(session_id: str, frame_b64: str, source: str):
+def _handle_frame(session_id: str, frame_b64: str, source: str, camera_id: str = ''):
     """Shared recognition core for browser-demo and camera-edge submissions."""
-    from apps.recognition.engine import RecognitionEngine
-    from apps.attendance.models import AttendancePolicy
-    from apps.attendance.services import AttendanceService
-    from apps.recognition.services import RecognitionLogService
-    from apps.notifications.services import NotificationService
+    from apps.recognition.services import SessionRecognitionPipeline
+    from apps.cameras.models import CameraSource
 
     session = _resolve_active_session(session_id)
     if session is None:
         logger.info(f'Session {session_id} not active; frame dropped')
         return {'status': 'dropped', 'reason': 'session_not_active'}
 
+    camera_source = None
+    if camera_id:
+        camera_source = CameraSource.objects.filter(
+            id=camera_id,
+            institution_id=session.institution_id,
+        ).first()
+
     frame = _decode_frame(frame_b64)
     if frame is None:
+        if camera_source is not None:
+            camera_source.record_frame_submitted(error_message='Undecodable JPEG frame payload')
         return {'status': 'dropped', 'reason': 'undecodable_frame'}
 
-    policy = AttendancePolicy.for_session(session)
-    started = timezone.now()
-    results = RecognitionEngine.recognize_faces_in_frame(
-        frame,
-        str(session.course_id),
-        high_threshold=policy.high_confidence_threshold,
-        low_threshold=policy.low_confidence_threshold,
+    return SessionRecognitionPipeline.process_frame(
+        session=session,
+        frame=frame,
+        source=source,
+        camera_source=camera_source,
     )
-    processing_ms = int((timezone.now() - started).total_seconds() * 1000)
-
-    recognized = unknown = 0
-    for result in results:
-        RecognitionLogService.log(
-            session=session, result=result, processing_time_ms=processing_ms)
-
-        if result.status == 'high_confidence':
-            AttendanceService.record_observation(
-                session=session,
-                student_id=result.student_id,
-                confidence=result.confidence,
-                source='auto_high',
-            )
-            recognized += 1
-        elif result.status == 'low_confidence':
-            AttendanceService.record_observation(
-                session=session,
-                student_id=result.student_id,
-                confidence=result.confidence,
-                source='auto_low',
-            )
-            recognized += 1
-        else:
-            NotificationService.alert_unknown_face(session, frame, result)
-            unknown += 1
-
-    logger.info(
-        f'Frame processed [{source}] session={session_id} '
-        f'recognized={recognized} unknown={unknown} ms={processing_ms}')
-    return {
-        'status': 'processed',
-        'source': source,
-        'recognized': recognized,
-        'unknown': unknown,
-        'processing_ms': processing_ms,
-    }
 
 
 @shared_task(bind=True, queue='recognition', max_retries=2, acks_late=True)
@@ -145,7 +112,7 @@ def process_camera_frame(self, session_id: str, frame_b64: str,
     submitted this frame with its API key. Frames were authenticated at the
     endpoint, so processing proceeds without further checks.
     """
-    return _handle_frame(session_id, frame_b64, source='camera_edge')
+    return _handle_frame(session_id, frame_b64, source='camera_edge', camera_id=camera_id)
 
 
 @shared_task(queue='default')

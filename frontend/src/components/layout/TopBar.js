@@ -3,12 +3,15 @@ import { useSelector, useDispatch } from 'react-redux';
 import toast from 'react-hot-toast';
 import {
   BellIcon, KeyIcon, ArrowRightOnRectangleIcon, XMarkIcon,
-  EyeIcon, EyeSlashIcon, CheckCircleIcon,
+  EyeIcon, EyeSlashIcon, CheckCircleIcon, UserCircleIcon, ShieldCheckIcon,
 } from '@heroicons/react/24/outline';
-import { markAllRead } from '../../store/slices/notificationSlice';
-import { logout } from '../../store/slices/authSlice';
+import { markAllRead, markRead, setNotifications } from '../../store/slices/notificationSlice';
+import { logout, setMfaEnabled } from '../../store/slices/authSlice';
 import { ROLE_LABELS } from '../../utils/roleRoutes';
-import api from '../../services/api';
+import api, {
+  extractApiErrorSync, storeAuthTokens, getStoredToken, isRememberDeviceEnabled,
+} from '../../services/api';
+import MfaSettings from '../settings/MfaSettings';
 
 /**
  * Pull the first human-readable message out of the API error envelope:
@@ -41,7 +44,8 @@ export default function TopBar() {
   const dispatch = useDispatch();
   const [showNotifications, setShowNotifications] = useState(false);
   const [showMenu, setShowMenu] = useState(false);
-  const [showPasswordModal, setShowPasswordModal] = useState(false);
+  const [showProfileModal, setShowProfileModal] = useState(false);
+  const [profileTab, setProfileTab] = useState('password'); // 'password' | 'security'
   const [pw, setPw] = useState({ old_password: '', new_password: '', confirm_password: '' });
   const [pwErrors, setPwErrors] = useState({});
   const [pwServerError, setPwServerError] = useState(null);
@@ -49,53 +53,91 @@ export default function TopBar() {
   const [pwDone, setPwDone] = useState(false);
   const [showPw, setShowPw] = useState(false);
   const menuRef = useRef(null);
+  const notifRef = useRef(null);
 
-  // Close the account menu on outside click / Escape.
+  // Fetch persisted notifications on mount so the bell & unread badge are populated.
   useEffect(() => {
-    if (!showMenu) return undefined;
+    if (!user?.id) return undefined;
+    let cancelled = false;
+    api.get('/notifications/')
+      .then((r) => {
+        if (cancelled) return;
+        const body = r.data?.data !== undefined ? r.data.data : r.data;
+        const rows = Array.isArray(body) ? body : (body?.results || []);
+        dispatch(setNotifications(rows));
+      })
+      .catch(() => {});
+    return () => { cancelled = true; };
+  }, [user?.id, dispatch]);
+
+  // Close the account menu and notifications popover on outside click / Escape.
+  useEffect(() => {
+    if (!showMenu && !showNotifications) return undefined;
     const onDown = (e) => {
-      if (menuRef.current && !menuRef.current.contains(e.target)) setShowMenu(false);
+      if (showMenu && menuRef.current && !menuRef.current.contains(e.target)) {
+        setShowMenu(false);
+      }
+      if (showNotifications && notifRef.current && !notifRef.current.contains(e.target)) {
+        setShowNotifications(false);
+      }
     };
-    const onKey = (e) => { if (e.key === 'Escape') setShowMenu(false); };
+    const onKey = (e) => {
+      if (e.key === 'Escape') {
+        setShowMenu(false);
+        setShowNotifications(false);
+      }
+    };
     document.addEventListener('mousedown', onDown);
     document.addEventListener('keydown', onKey);
     return () => {
       document.removeEventListener('mousedown', onDown);
       document.removeEventListener('keydown', onKey);
     };
-  }, [showMenu]);
+  }, [showMenu, showNotifications]);
 
-  // Close the password modal on Escape.
+  // Close the profile modal on Escape.
   useEffect(() => {
-    if (!showPasswordModal) return undefined;
-    const onKey = (e) => { if (e.key === 'Escape' && !pwBusy) closePasswordModal(); };
+    if (!showProfileModal) return undefined;
+    const onKey = (e) => {
+      if (e.key === 'Escape' && !pwBusy) setShowProfileModal(false);
+    };
     document.addEventListener('keydown', onKey);
     return () => document.removeEventListener('keydown', onKey);
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [showPasswordModal, pwBusy]);
+  }, [showProfileModal, pwBusy]);
 
   const handleMarkAllRead = async () => {
     try {
       await api.post('/notifications/mark-all-read/');
       dispatch(markAllRead());
-    } catch {
-      toast.error('Could not mark notifications as read');
+    } catch (err) {
+      toast.error(extractApiErrorSync(err, 'Could not mark notifications as read'));
     }
   };
 
-  const openPasswordModal = () => {
+  const handleMarkOneRead = async (notification) => {
+    if (notification.is_read) return;
+    try {
+      await api.patch(`/notifications/${notification.id}/read/`);
+      dispatch(markRead(notification.id));
+    } catch (err) {
+      toast.error(extractApiErrorSync(err, 'Could not mark notification as read'));
+    }
+  };
+
+  const openProfileModal = (tab = 'password') => {
     setPw({ old_password: '', new_password: '', confirm_password: '' });
     setPwErrors({});
     setPwServerError(null);
     setPwDone(false);
     setShowPw(false);
+    setProfileTab(tab);
     setShowMenu(false);
-    setShowPasswordModal(true);
+    setShowProfileModal(true);
   };
 
-  const closePasswordModal = () => {
+  const closeProfileModal = () => {
     if (pwBusy) return;
-    setShowPasswordModal(false);
+    setShowProfileModal(false);
   };
 
   const validatePasswordForm = () => {
@@ -118,11 +160,18 @@ export default function TopBar() {
 
     setPwBusy(true);
     try {
-      await api.post('/auth/change-password/', {
+      const r = await api.post('/auth/change-password/', {
         old_password: pw.old_password,
         new_password: pw.new_password,
         confirm_password: pw.confirm_password,
+        remember: isRememberDeviceEnabled(),
+        current_refresh: getStoredToken('refresh_token') || undefined,
       });
+      const payload = r.data?.data || r.data || {};
+      if (payload.access && payload.refresh) {
+        storeAuthTokens(payload.access, payload.refresh, isRememberDeviceEnabled(), user?.email);
+        api.defaults.headers.common.Authorization = `Bearer ${payload.access}`;
+      }
       setPwDone(true);
       setPw({ old_password: '', new_password: '', confirm_password: '' });
       toast.success('Password changed successfully');
@@ -143,7 +192,7 @@ export default function TopBar() {
       } else if (status === 401 || status === 403) {
         setPwServerError('Your session has expired. Sign in again, then retry.');
       } else {
-        setPwServerError(firstError(body) || 'Could not change password. Please try again.');
+        setPwServerError(firstError(body) || extractApiErrorSync(err, 'Could not change password. Please try again.'));
       }
     } finally {
       setPwBusy(false);
@@ -188,9 +237,10 @@ export default function TopBar() {
 
       <div className="flex items-center gap-4">
         {/* Notifications */}
-        <div className="relative">
+        <div className="relative" ref={notifRef}>
           <button
-            onClick={() => setShowNotifications(!showNotifications)}
+            type="button"
+            onClick={() => setShowNotifications(v => !v)}
             className="relative p-2 text-slate-400 hover:text-white transition-colors"
             aria-label="Notifications"
           >
@@ -209,7 +259,7 @@ export default function TopBar() {
               <div className="flex items-center justify-between px-4 py-3 border-b border-slate-800">
                 <span className="font-semibold text-white text-sm">Notifications</span>
                 {unreadCount > 0 && (
-                  <button onClick={handleMarkAllRead}
+                  <button type="button" onClick={handleMarkAllRead}
                     className="text-xs text-primary-400 hover:text-primary-300">
                     Mark all read
                   </button>
@@ -220,12 +270,16 @@ export default function TopBar() {
                   <p className="text-slate-500 text-sm text-center py-6">No notifications</p>
                 ) : (
                   items.slice(0, 10).map(n => (
-                    <div key={n.id}
-                      className={`px-4 py-3 border-b border-slate-800 hover:bg-slate-800
-                                  transition-colors ${!n.is_read ? 'bg-slate-800/50' : ''}`}>
+                    <button
+                      key={n.id}
+                      type="button"
+                      onClick={() => handleMarkOneRead(n)}
+                      className={`w-full text-left px-4 py-3 border-b border-slate-800 hover:bg-slate-800
+                                  transition-colors ${!n.is_read ? 'bg-slate-800/50' : ''}`}
+                    >
                       <p className="text-sm font-medium text-white">{n.title}</p>
                       <p className="text-xs text-slate-400 mt-0.5 line-clamp-2">{n.message}</p>
-                    </div>
+                    </button>
                   ))
                 )}
               </div>
@@ -252,23 +306,55 @@ export default function TopBar() {
 
           {showMenu && (
             <div role="menu"
-              className="absolute right-0 top-11 w-60 bg-slate-900 border border-slate-700
+              className="absolute right-0 top-11 w-64 bg-slate-900 border border-slate-700
                           rounded-xl shadow-2xl z-50 overflow-hidden">
               <div className="px-4 py-3 border-b border-slate-800">
                 <p className="text-sm font-medium text-white truncate">
                   {[user?.first_name, user?.last_name].filter(Boolean).join(' ') || user?.username || 'Account'}
                 </p>
                 <p className="text-xs text-slate-400 truncate">{user?.email}</p>
+                {user?.institution_name && (
+                  <p className="text-[11px] text-slate-500 truncate mt-0.5">{user.institution_name}</p>
+                )}
               </div>
               <button
                 type="button"
                 role="menuitem"
-                onClick={openPasswordModal}
+                onClick={() => openProfileModal('password')}
+                className="w-full flex items-center gap-2 px-4 py-2.5 text-sm text-slate-300
+                           hover:bg-slate-800 hover:text-white transition-colors text-left"
+              >
+                <UserCircleIcon className="w-4 h-4 text-slate-400" />
+                Profile &amp; Security
+              </button>
+              <button
+                type="button"
+                role="menuitem"
+                onClick={() => openProfileModal('password')}
                 className="w-full flex items-center gap-2 px-4 py-2.5 text-sm text-slate-300
                            hover:bg-slate-800 hover:text-white transition-colors text-left"
               >
                 <KeyIcon className="w-4 h-4 text-slate-400" />
                 Change password
+              </button>
+              <button
+                type="button"
+                role="menuitem"
+                onClick={() => openProfileModal('security')}
+                className="w-full flex items-center justify-between gap-2 px-4 py-2.5 text-sm text-slate-300
+                           hover:bg-slate-800 hover:text-white transition-colors text-left"
+              >
+                <span className="flex items-center gap-2">
+                  <ShieldCheckIcon className="w-4 h-4 text-slate-400" />
+                  Two-factor auth (MFA)
+                </span>
+                <span className={`text-[10px] px-1.5 py-0.5 rounded-full border ${
+                  user?.mfa_enabled
+                    ? 'border-green-700 text-green-400 bg-green-900/30'
+                    : 'border-slate-700 text-slate-400 bg-slate-800'
+                }`}>
+                  {user?.mfa_enabled ? 'On' : 'Off'}
+                </span>
               </button>
               <button
                 type="button"
@@ -286,42 +372,84 @@ export default function TopBar() {
         </div>
       </div>
 
-      {/* Change password modal */}
-      {showPasswordModal && (
+      {/* Profile & Security modal (with Change Password wired to /auth/change-password/) */}
+      {showProfileModal && (
         <div className="fixed inset-0 z-[60] flex items-center justify-center bg-black/60 p-4"
-          onClick={closePasswordModal}
+          data-testid="profile-security-modal"
+          onClick={closeProfileModal}
           role="dialog" aria-modal="true" aria-labelledby="pw-modal-title">
-          <div className="w-full max-w-md bg-slate-900 border border-slate-700 rounded-xl shadow-2xl p-6"
+          <div className="w-full max-w-lg max-h-[90vh] overflow-y-auto bg-slate-900 border border-slate-700
+                          rounded-xl shadow-2xl p-6 space-y-5"
             onClick={e => e.stopPropagation()}>
-            <div className="flex items-start justify-between gap-3 mb-4">
+            <div className="flex items-start justify-between gap-3">
               <div>
                 <h2 id="pw-modal-title" className="text-lg font-semibold text-white flex items-center gap-2">
-                  <KeyIcon className="w-5 h-5 text-primary-400" /> Change password
+                  <UserCircleIcon className="w-5 h-5 text-primary-400" /> Profile &amp; Security
                 </h2>
                 <p className="text-xs text-slate-400 mt-0.5">
-                  Signed in as {user?.email}
+                  {[user?.first_name, user?.last_name].filter(Boolean).join(' ') || user?.username} · {user?.email}
+                  {user?.institution_name ? ` · ${user.institution_name}` : ''}
                 </p>
               </div>
-              <button type="button" onClick={closePasswordModal} disabled={pwBusy}
+              <button type="button" onClick={closeProfileModal} disabled={pwBusy}
                 className="text-slate-400 hover:text-white disabled:opacity-50"
                 aria-label="Close">
                 <XMarkIcon className="w-5 h-5" />
               </button>
             </div>
 
-            {pwDone ? (
+            {/* Modal tabs */}
+            <div className="flex gap-2 border-b border-slate-800 pb-2" role="tablist">
+              <button
+                type="button"
+                role="tab"
+                aria-selected={profileTab === 'password'}
+                onClick={() => setProfileTab('password')}
+                className={`px-3 py-1.5 rounded-lg text-xs font-medium transition-colors flex items-center gap-1.5 ${
+                  profileTab === 'password'
+                    ? 'bg-slate-800 text-white'
+                    : 'text-slate-400 hover:text-white'
+                }`}
+              >
+                <KeyIcon className="w-3.5 h-3.5" /> Change Password
+              </button>
+              <button
+                type="button"
+                role="tab"
+                aria-selected={profileTab === 'security'}
+                onClick={() => setProfileTab('security')}
+                className={`px-3 py-1.5 rounded-lg text-xs font-medium transition-colors flex items-center gap-1.5 ${
+                  profileTab === 'security'
+                    ? 'bg-slate-800 text-white'
+                    : 'text-slate-400 hover:text-white'
+                }`}
+              >
+                <ShieldCheckIcon className="w-3.5 h-3.5" /> Two-Factor Auth
+              </button>
+            </div>
+
+            {profileTab === 'security' ? (
+              <MfaSettings
+                compact
+                onStatusChange={(next) => {
+                  if (typeof next?.mfa_enabled === 'boolean') {
+                    dispatch(setMfaEnabled(next.mfa_enabled));
+                  }
+                }}
+              />
+            ) : pwDone ? (
               <div className="space-y-4">
                 <div className="flex items-start gap-3 text-green-400">
                   <CheckCircleIcon className="w-5 h-5 mt-0.5 shrink-0" />
                   <div className="text-sm">
                     <p className="font-medium text-white">Password changed</p>
                     <p className="text-slate-400 mt-1">
-                      Your new password is active. Your current session stays signed in.
+                      Your new password is active and fresh session tokens have been issued.
                     </p>
                   </div>
                 </div>
                 <div className="flex justify-end">
-                  <button type="button" onClick={closePasswordModal} className="btn-primary text-sm">
+                  <button type="button" onClick={closeProfileModal} className="btn-primary text-sm">
                     Done
                   </button>
                 </div>
@@ -347,7 +475,7 @@ export default function TopBar() {
                 )}
 
                 <div className="flex justify-end gap-3 pt-1">
-                  <button type="button" onClick={closePasswordModal} disabled={pwBusy}
+                  <button type="button" onClick={closeProfileModal} disabled={pwBusy}
                     className="btn-secondary text-sm">
                     Cancel
                   </button>

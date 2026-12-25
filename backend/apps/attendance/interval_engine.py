@@ -131,3 +131,42 @@ class IntervalEngine:
             first_seen_at=valid[0].observed_at,
             last_seen_at=valid[-1].observed_at,
         )
+
+    @staticmethod
+    def merge_intervals(
+        intervals: List[IntervalResult],
+        absence_gap_seconds: int = 120,
+    ) -> List[IntervalResult]:
+        """
+        Deterministically merge overlapping or adjacent intervals whose gap is
+        <= ``absence_gap_seconds`` into contiguous presence windows.
+        """
+        if not intervals:
+            return []
+        ordered = sorted(intervals, key=lambda iv: (iv.arrived_at, iv.effective_end()))
+        gap = timedelta(seconds=max(0, int(absence_gap_seconds)))
+        merged: List[IntervalResult] = [
+            IntervalResult(
+                arrived_at=ordered[0].arrived_at,
+                last_seen_at=ordered[0].last_seen_at,
+                closed_at=ordered[0].closed_at,
+            )
+        ]
+        for iv in ordered[1:]:
+            prev = merged[-1]
+            prev_end = prev.effective_end()
+            if iv.arrived_at - prev_end <= gap:
+                if iv.last_seen_at > prev.last_seen_at:
+                    prev.last_seen_at = iv.last_seen_at
+                if iv.closed_at is not None:
+                    if prev.closed_at is None or iv.closed_at > prev.closed_at:
+                        prev.closed_at = iv.closed_at
+            else:
+                merged.append(
+                    IntervalResult(
+                        arrived_at=iv.arrived_at,
+                        last_seen_at=iv.last_seen_at,
+                        closed_at=iv.closed_at,
+                    )
+                )
+        return merged

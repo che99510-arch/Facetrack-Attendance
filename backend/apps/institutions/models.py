@@ -136,6 +136,19 @@ class InstitutionSettings(models.Model):
                                        related_name='settings')
     # Camera / recognition sampling (spec §9: ~1–2 FPS target)
     frame_sampling_interval_seconds = models.PositiveIntegerField(default=2)
+    # Phase 5 — Camera fleet heartbeat TTL thresholds (seconds)
+    camera_degraded_ttl_seconds = models.PositiveIntegerField(
+        default=45,
+        help_text='Seconds since last heartbeat before camera transitions to degraded')
+    camera_heartbeat_ttl_seconds = models.PositiveIntegerField(
+        default=95,
+        help_text='Seconds since last heartbeat before camera transitions to offline')
+    camera_connecting_ttl_seconds = models.PositiveIntegerField(
+        default=60,
+        help_text='Grace window (seconds) after registration/reactivation before transitioning from connecting to offline')
+    camera_processing_ttl_seconds = models.PositiveIntegerField(
+        default=15,
+        help_text='Seconds since last frame submission before camera transitions from processing back to online')
     # Allow the lecturer-browser webcam to submit frames as a demo edge client
     browser_demo_camera_enabled = models.BooleanField(default=True)
     # Days after which temporary enrollment photos and unknown-face snapshots
@@ -344,18 +357,28 @@ class InstitutionApplication(models.Model):
 
 class ProofCode(models.Model):
     """
-    A single-use, expiring referral / invitation code that proves an applicant
-    is legitimately connected to an institution.
+    A single-use, expiring referral / invite code that can verify an applicant's
+    legitimacy OR directly activate an institution into TRIAL_ACTIVE / ACTIVE.
 
     Only the SHA-256 hash of the code is stored; the raw code is shown once to
     the platform admin who created it and sent to the intended recipient.
     """
+    class ActivationTarget(models.TextChoices):
+        TRIAL = 'trial_active', 'Trial (30 days)'
+        ACTIVE = 'active', 'Active'
+
     id = models.UUIDField(primary_key=True, default=uuid.uuid4, editable=False)
     code_hash = models.CharField(max_length=64, unique=True, db_index=True)
     label = models.CharField(max_length=200, blank=True, default='')
     institution_hint = models.CharField(
         max_length=200, blank=True, default='',
         help_text='Optional expected institution name the code was issued for')
+    activation_target = models.CharField(
+        max_length=20,
+        choices=ActivationTarget.choices,
+        default=ActivationTarget.TRIAL,
+        help_text='Institution status granted when this single-use invite code activates onboarding.',
+    )
     expires_at = models.DateTimeField()
     max_uses = models.PositiveSmallIntegerField(default=1)
     uses = models.PositiveSmallIntegerField(default=0)
@@ -377,6 +400,19 @@ class ProofCode(models.Model):
         return (self.revoked_at is None
                 and self.uses < self.max_uses
                 and self.expires_at > timezone.now())
+
+    @property
+    def is_single_use_available(self):
+        """True when this hashed invite code is unused, single-use, unrevoked, and unexpired."""
+        return (self.revoked_at is None
+                and self.max_uses == 1
+                and self.uses == 0
+                and self.expires_at > timezone.now())
+
+    def consume(self):
+        """Consume one use of this invite code."""
+        self.uses += 1
+        self.save(update_fields=['uses'])
 
 
 class Invitation(models.Model):

@@ -10,6 +10,7 @@ class RecognitionLog(models.Model):
     class RecognitionStatus(models.TextChoices):
         HIGH_CONFIDENCE = 'high_confidence', 'High Confidence'
         LOW_CONFIDENCE = 'low_confidence', 'Low Confidence'
+        UNENROLLED = 'unenrolled', 'Unenrolled / Out-of-Roster'
         UNKNOWN = 'unknown', 'Unknown'
         ERROR = 'error', 'Error'
 
@@ -20,9 +21,16 @@ class RecognitionLog(models.Model):
     student = models.ForeignKey(
         Student, on_delete=models.SET_NULL, null=True, blank=True, related_name='recognition_logs'
     )
+    camera_source = models.ForeignKey(
+        'cameras.CameraSource', on_delete=models.SET_NULL,
+        null=True, blank=True, related_name='recognition_logs'
+    )
     frame_timestamp = models.DateTimeField()
     confidence_score = models.FloatField(default=0.0)
     recognition_status = models.CharField(max_length=20, choices=RecognitionStatus.choices)
+    match_tier = models.CharField(max_length=30, blank=True, default='')
+    margin_score = models.FloatField(null=True, blank=True)
+    second_best_confidence = models.FloatField(null=True, blank=True)
     processing_time_ms = models.PositiveIntegerField(default=0)
     face_location = models.JSONField(null=True, blank=True,
                                       help_text='(top, right, bottom, left) tuple')
@@ -34,6 +42,7 @@ class RecognitionLog(models.Model):
         indexes = [
             models.Index(fields=['session', 'created_at']),
             models.Index(fields=['student', 'recognition_status']),
+            models.Index(fields=['camera_source', 'created_at']),
         ]
 
     def __str__(self):
@@ -49,6 +58,10 @@ class UnknownFace(models.Model):
     id = models.UUIDField(primary_key=True, default=uuid.uuid4, editable=False)
     session = models.ForeignKey(
         'attendance_sessions.AttendanceSession', on_delete=models.CASCADE, related_name='unknown_faces'
+    )
+    camera_source = models.ForeignKey(
+        'cameras.CameraSource', on_delete=models.SET_NULL,
+        null=True, blank=True, related_name='unknown_faces'
     )
     snapshot_path = models.CharField(max_length=500)
     detected_at = models.DateTimeField()
