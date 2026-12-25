@@ -170,8 +170,36 @@ class HasPermission(BasePermission):
         except AttributeError:
             return False
 
-    def message(self, request=None):  # pragma: no cover - DRF reads attribute
-        return 'You do not have permission for this action.'
+    # DRF reads ``permission.message`` as a plain attribute for the 403 detail —
+    # it must be a string, NOT a method (a method leaks its repr into the API).
+    message = 'You do not have permission for this action.'
+
+
+class CanGradeAttendance(HasPermission):
+    """
+    Phase 4 strict grading gate: enforces the required attendance capability
+    flag AND unconditionally excludes ``technical_operator`` from grading,
+    verification, unknown-face review, and manual overrides even if a flag
+    is manually toggled in the database.
+    """
+    message = ('Technical operators are not permitted to grade, verify, '
+               'or override attendance.')
+
+    def has_permission(self, request, view):
+        user = getattr(request, 'user', None)
+        if not user or not user.is_authenticated:
+            return False
+        if user.role == 'technical_operator':
+            self.message = type(self).message
+            return False
+        ok = super().has_permission(request, view)
+        if not ok:
+            # Non-operators denied on the capability flag get the generic
+            # message, not the operator-specific one. (DRF reads .message
+            # synchronously right after this returns, so per-request
+            # assignment on the shared instance is safe.)
+            self.message = HasPermission.message
+        return ok
 
 
 # Convenience pre-built instances (one per flag).

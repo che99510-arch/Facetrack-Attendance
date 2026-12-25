@@ -15,9 +15,19 @@ for _runtime_dir in ('logs', 'media', 'media/students', 'media/snapshots', 'stat
 
 SECRET_KEY = config('SECRET_KEY', default='facetrack-dev-only-secret-key-change-in-production-0001')
 
-DEBUG = config('DEBUG', default=False, cast=bool)
+# Support both DJANGO_DEBUG (Render / standard Django deployment) and DEBUG (.env.example).
+# DJANGO_DEBUG takes precedence when explicitly set.
+_django_debug_env = config('DJANGO_DEBUG', default=None)
+if _django_debug_env is not None:
+    DEBUG = str(_django_debug_env).strip().lower() in ('1', 'true', 'yes', 'on')
+else:
+    DEBUG = config('DEBUG', default=False, cast=bool)
 
-ALLOWED_HOSTS = config('ALLOWED_HOSTS', default='localhost,127.0.0.1').split(',')
+ALLOWED_HOSTS = [
+    h.strip()
+    for h in config('ALLOWED_HOSTS', default='localhost,127.0.0.1').split(',')
+    if h.strip()
+]
 
 # Application definition
 DJANGO_APPS = [
@@ -27,6 +37,7 @@ DJANGO_APPS = [
     'django.contrib.sessions',
     'django.contrib.messages',
     'django.contrib.staticfiles',
+    'facetrack.apps.FacetrackConfig',
 ]
 
 THIRD_PARTY_APPS = [
@@ -97,13 +108,13 @@ WSGI_APPLICATION = 'facetrack.wsgi.application'
 ASGI_APPLICATION = 'facetrack.asgi.application'
 
 # Database
-# Production: set DATABASE_URL to a PostgreSQL URL (e.g. postgres://user:pass@host:5432/db).
-# Development: leave unset to use local SQLite (db.sqlite3) tuned for dev usage.
-DATABASE_URL = config('DATABASE_URL', default='')
+# Render / Production: Render automatically injects DATABASE_URL (postgres:// or postgresql://...?sslmode=require).
+# Local development (no Docker/PostgreSQL needed): leave DATABASE_URL unset to use SQLite (db.sqlite3).
+DATABASE_URL = config('DATABASE_URL', default='').strip()
 
 if DATABASE_URL:
     DATABASES = {
-        'default': dj_database_url.parse(DATABASE_URL, conn_max_age=60),
+        'default': dj_database_url.parse(DATABASE_URL, conn_max_age=60, conn_health_checks=True),
     }
 else:
     DATABASES = {
@@ -121,11 +132,14 @@ else:
     }
 
 # Cache & Channel Layers
-# Redis is used when REDIS_URL is set (Docker/production). Without it, the
+# Redis is used when REDIS_URL (or REDIS_TLS_URL) is set. Without it, the
 # platform runs in local mode: in-process cache, in-memory channel layer, and
-# eager (inline) Celery execution — so a laptop with no Redis can run the demo.
-REDIS_URL = config('REDIS_URL', default='')
+# eager (inline) Celery execution — so a laptop with no Redis can run cleanly.
+REDIS_URL = (config('REDIS_URL', default='') or config('REDIS_TLS_URL', default='')).strip()
 USE_REDIS = bool(REDIS_URL)
+
+# Platform observability: platform health flags backups older than this.
+BACKUP_MAX_AGE_HOURS = config('BACKUP_MAX_AGE_HOURS', default=24, cast=int)
 
 if USE_REDIS:
     CACHES = {
@@ -234,7 +248,7 @@ SPECTACULAR_SETTINGS = {
 }
 
 # Celery
-CELERY_BROKER_URL = REDIS_URL or 'memory://'
+CELERY_BROKER_URL = config('CELERY_BROKER_URL', default='').strip() or REDIS_URL or 'memory://'
 CELERY_RESULT_BACKEND = 'django-db'
 CELERY_CACHE_BACKEND = 'django-cache'
 if not USE_REDIS:
@@ -293,19 +307,38 @@ FACE_RECOGNITION = {
     'MAX_FRAME_WIDTH': config('MAX_FRAME_WIDTH', default=640, cast=int),
     'MAX_FRAME_HEIGHT': config('MAX_FRAME_HEIGHT', default=640, cast=int),
     'EMBEDDING_MODEL': 'buffalo_l',          # InsightFace model pack
+    # Test-double selector (env FACE_ENGINE_BACKEND). 'insightface' (default)
+    # loads the real buffalo_l model; 'stub' returns deterministic synthetic
+    # embeddings for E2E/CI where the model pack cannot be downloaded. The stub
+    # refuses to initialise unless DEBUG is True — it can never run in prod.
+    'ENGINE_BACKEND': config('FACE_ENGINE_BACKEND', default='insightface'),
     'EMBEDDING_DIM': 512,                    # ArcFace R100 embedding dimension
     'RECOGNITION_TOLERANCE': 0.35,           # kept for reference; use LOW_CONFIDENCE_THRESHOLD
     'EMBEDDING_CACHE_TTL': 3600,
     'MAX_PHOTOS_PER_STUDENT': 10,
 }
 
-# Biometric encryption key (Fernet symmetric key, base64-encoded 32 bytes).
+# Biometric & connector encryption key (Fernet symmetric key, url-safe base64 32 bytes).
+# Used by: embeddings/models.py (face templates), authentication/mfa.py (TOTP secrets),
+# and integration/models.py (encrypted SMS API keys & webhook secrets).
 # Generate: python -c "from cryptography.fernet import Fernet; print(Fernet.generate_key().decode())"
-# REQUIRED in production. A dev-only fallback is set in development.py.
+# REQUIRED in production (DJANGO_DEBUG=False). A dev-only fallback is set in development.py.
 BIOMETRIC_ENCRYPTION_KEY = config('BIOMETRIC_ENCRYPTION_KEY', default='')
 
+# ── Session Attendance Receipt Cryptographic Signing (Ed25519 / HMAC-SHA256) ───
+# Ed25519 private key: PEM private key (supports literal or "\n"-escaped newlines on Render)
+# OR raw base64-encoded 32-byte seed.
+# Generate PEM:
+#   python -c "from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey; from cryptography.hazmat.primitives import serialization; k=Ed25519PrivateKey.generate(); print(k.private_bytes(serialization.Encoding.PEM, serialization.PrivateFormat.PKCS8, serialization.NoEncryption()).decode())"
+FACETRACK_RECEIPT_SIGNING_ALGORITHM = config('FACETRACK_RECEIPT_SIGNING_ALGORITHM', default='Ed25519')
+FACETRACK_RECEIPT_ED25519_PRIVATE_KEY_PEM = config('FACETRACK_RECEIPT_ED25519_PRIVATE_KEY_PEM', default='')
+FACETRACK_RECEIPT_HMAC_SECRET = config('FACETRACK_RECEIPT_HMAC_SECRET', default='')
+
+# ── URLs ───────────────────────────────────────────────────────────────────────
+FRONTEND_URL = config('FRONTEND_URL', default='http://localhost:3000').strip().rstrip('/')
+
 # ── Email ──────────────────────────────────────────────────────────────────────
-# Default backend: console (overridden in production.py with SMTP).
+# Default backend: console in development.py, SMTP in production.py.
 # To use Gmail in dev, set EMAIL_HOST_USER and EMAIL_HOST_PASSWORD in .env
 # and set EMAIL_BACKEND=django.core.mail.backends.smtp.EmailBackend.
 EMAIL_BACKEND = config(
@@ -315,14 +348,38 @@ EMAIL_BACKEND = config(
 EMAIL_HOST = config('EMAIL_HOST', default='smtp.gmail.com')
 EMAIL_PORT = config('EMAIL_PORT', default=587, cast=int)
 EMAIL_USE_TLS = config('EMAIL_USE_TLS', default=True, cast=bool)
+EMAIL_USE_SSL = config('EMAIL_USE_SSL', default=False, cast=bool)
+EMAIL_TIMEOUT = config('EMAIL_TIMEOUT', default=30, cast=int)
 EMAIL_HOST_USER = config('EMAIL_HOST_USER', default='')
 EMAIL_HOST_PASSWORD = config('EMAIL_HOST_PASSWORD', default='')
+# HTTP email API (ESP) for hosts that block SMTP (e.g. Render Free).
+# EMAIL_BACKEND=facetrack.email_backend.ESPEmailBackend
+# FACETRACK_EMAIL_PROVIDER=resend|brevo, FACETRACK_EMAIL_API_KEY=re_...
+FACETRACK_EMAIL_PROVIDER = config('FACETRACK_EMAIL_PROVIDER', default='resend').lower()
+FACETRACK_EMAIL_API_KEY = config('FACETRACK_EMAIL_API_KEY', default='')
 DEFAULT_FROM_EMAIL = config(
     'DEFAULT_FROM_EMAIL',
     default='FaceTrack <noreply@facetrack.app>',
 )
 # Used as reply-to and in templates
 FACETRACK_SUPPORT_EMAIL = config('FACETRACK_SUPPORT_EMAIL', default=EMAIL_HOST_USER)
+
+# ── School System Integration (legacy global defaults; per-institution creds live encrypted in DB) ──
+SCHOOL_SYSTEM_ADAPTER = config('SCHOOL_SYSTEM_ADAPTER', default='mock')
+SCHOOL_SYSTEM_BASE_URL = config('SCHOOL_SYSTEM_BASE_URL', default='')
+SCHOOL_SYSTEM_API_KEY = config('SCHOOL_SYSTEM_API_KEY', default='')
+SCHOOL_SYSTEM_TIMEOUT = config('SCHOOL_SYSTEM_TIMEOUT', default=30, cast=int)
+# Production REST connector options (see docs/SMS_INTEGRATION.md):
+# - AUTH_SCHEME: bearer (default) | api_key (custom header) | basic
+# - VERIFY_TLS: set False ONLY for on-prem school servers with self-signed certs
+SCHOOL_SYSTEM_AUTH_SCHEME = config('SCHOOL_SYSTEM_AUTH_SCHEME', default='bearer')
+SCHOOL_SYSTEM_API_KEY_HEADER = config('SCHOOL_SYSTEM_API_KEY_HEADER', default='X-API-Key')
+SCHOOL_SYSTEM_USERNAME = config('SCHOOL_SYSTEM_USERNAME', default='')
+SCHOOL_SYSTEM_VERIFY_TLS = config('SCHOOL_SYSTEM_VERIFY_TLS', default=True, cast=bool)
+SIMULATED_SMS_URL = config('SIMULATED_SMS_URL', default='http://localhost:8001')
+
+# ── Onboarding / Auth Operational Windows ──────────────────────────────────────
+VERIFICATION_RESEND_COOLDOWN_SECONDS = config('VERIFICATION_RESEND_COOLDOWN_SECONDS', default=60, cast=int)
 
 # Session Settings
 ATTENDANCE_SESSION = {
@@ -331,10 +388,14 @@ ATTENDANCE_SESSION = {
 }
 
 # CORS
-CORS_ALLOWED_ORIGINS = config(
-    'CORS_ALLOWED_ORIGINS',
-    default='http://localhost:3000,http://127.0.0.1:3000'
-).split(',')
+CORS_ALLOWED_ORIGINS = [
+    o.strip()
+    for o in config(
+        'CORS_ALLOWED_ORIGINS',
+        default='http://localhost:3000,http://127.0.0.1:3000'
+    ).split(',')
+    if o.strip()
+]
 CORS_ALLOW_CREDENTIALS = True
 
 # Internationalization
