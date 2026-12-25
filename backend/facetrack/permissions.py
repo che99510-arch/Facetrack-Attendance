@@ -174,6 +174,25 @@ class HasPermission(BasePermission):
         return 'You do not have permission for this action.'
 
 
+class CanGradeAttendance(HasPermission):
+    """
+    Phase 4 strict grading gate: enforces the required attendance capability
+    flag AND unconditionally excludes ``technical_operator`` from grading,
+    verification, unknown-face review, and manual overrides even if a flag
+    is manually toggled in the database.
+    """
+    def has_permission(self, request, view):
+        user = getattr(request, 'user', None)
+        if not user or not user.is_authenticated:
+            return False
+        if user.role == 'technical_operator':
+            return False
+        return super().has_permission(request, view)
+
+    def message(self, request=None):
+        return 'Technical operators are not permitted to grade, verify, or override attendance.'
+
+
 # Convenience pre-built instances (one per flag).
 CanStartSessions = HasPermission.require('can_start_sessions')
 CanVerifyAttendance = HasPermission.require('can_verify_attendance')

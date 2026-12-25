@@ -23,13 +23,20 @@ class AttendanceService:
     @staticmethod
     @transaction.atomic
     def record_observation(session, student_id: str, confidence: float,
-                            source: str = 'auto_high'):
+                           source: str = 'auto_high', observed_at=None,
+                           enforce_dedup: bool = False, dedup_window_seconds=None,
+                           skip_broadcast: bool = False):
         """
         Persist an AttendanceObservation.  This replaces the old mark_attendance
         single-detection pattern.  The recognition task calls this on every frame.
+
+        When ``enforce_dedup`` is True, duplicate observations for the same
+        ``(session, student)`` within ``dedup_window_seconds`` are suppressed
+        (returning the existing observation after merging the live interval).
         """
         from .models import AttendanceObservation, AttendancePolicy
         from apps.students.models import Student
+        from datetime import timedelta
 
         try:
             student = Student.objects.get(id=student_id)
@@ -38,9 +45,16 @@ class AttendanceService:
             return None
 
         policy = AttendancePolicy.for_session(session)
+        ts = observed_at or timezone.now()
 
-        # Confidence routing (spec §9)
-        if confidence >= policy.high_confidence_threshold:
+        # Confidence & margin routing (spec §9 & Phase 4 margin check)
+        if source == 'auto_low':
+            if confidence >= policy.low_confidence_threshold:
+                verification_state = AttendanceObservation.VerificationState.UNVERIFIED
+                obs_source = 'auto_low'
+            else:
+                return None
+        elif confidence >= policy.high_confidence_threshold:
             verification_state = AttendanceObservation.VerificationState.ACCEPTED
             obs_source = 'auto_high'
         elif confidence >= policy.low_confidence_threshold:
@@ -50,10 +64,35 @@ class AttendanceService:
             # Below low threshold: not an observation (unknown face handled elsewhere)
             return None
 
+        if enforce_dedup:
+            window_sec = (
+                int(dedup_window_seconds)
+                if dedup_window_seconds is not None
+                else getattr(policy, 'dedup_window_seconds', 15)
+            )
+            if window_sec > 0:
+                cutoff = ts - timedelta(seconds=window_sec)
+                recent = (
+                    AttendanceObservation.objects.filter(
+                        session=session,
+                        student=student,
+                        observed_at__gte=cutoff,
+                        observed_at__lte=ts,
+                    )
+                    .order_by('-observed_at')
+                    .first()
+                )
+                if recent is not None:
+                    # Merge into the active interval without duplicating observation
+                    AttendanceService._touch_live_interval(
+                        session, student, ts, policy, recent.verification_state
+                    )
+                    return recent
+
         obs = AttendanceObservation.objects.create(
             session=session,
             student=student,
-            observed_at=timezone.now(),
+            observed_at=ts,
             confidence_score=confidence,
             source=obs_source,
             verification_state=verification_state,
@@ -61,48 +100,58 @@ class AttendanceService:
 
         # Update live interval in real-time
         AttendanceService._update_live_interval(session, student, obs, policy)
-        # Broadcast to lecturer dashboard
-        AttendanceService._broadcast_observation(session, obs, student)
+        if not skip_broadcast:
+            AttendanceService._broadcast_observation(session, obs, student)
 
         return obs
 
     @staticmethod
     @transaction.atomic
-    def _update_live_interval(session, student, observation, policy):
-        """Open or extend the live PresenceInterval for real-time monitoring."""
+    def _touch_live_interval(session, student, observed_at, policy, verification_state):
+        """Extend or open a live PresenceInterval at ``observed_at`` (for deduplicated frames)."""
         from .models import PresenceInterval
         from datetime import timedelta
 
         gap = timedelta(seconds=policy.absence_gap_seconds)
-        cutoff = observation.observed_at - gap
+        cutoff = observed_at - gap
 
         open_interval = PresenceInterval.objects.filter(
-            session=session, student=student, is_open=True).first()
+            session=session, student=student, is_open=True
+        ).order_by('-last_seen_at').first()
 
         if open_interval and open_interval.last_seen_at >= cutoff:
-            # Still within gap — extend
-            open_interval.last_seen_at = observation.observed_at
-            open_interval.save(update_fields=['last_seen_at', 'updated_at'])
-        else:
-            # Close old interval if any
-            if open_interval:
-                open_interval.is_open = False
-                open_interval.closed_at = open_interval.last_seen_at + gap
-                open_interval.save(update_fields=['is_open', 'closed_at', 'updated_at'])
-            # Open a new one
-            PresenceInterval.objects.create(
-                session=session,
-                student=student,
-                arrived_at=observation.observed_at,
-                last_seen_at=observation.observed_at,
-                is_open=True,
-            )
+            if observed_at > open_interval.last_seen_at:
+                open_interval.last_seen_at = observed_at
+                open_interval.save(update_fields=['last_seen_at', 'updated_at'])
+            return open_interval
+
+        if open_interval:
+            open_interval.is_open = False
+            open_interval.closed_at = open_interval.last_seen_at + gap
+            open_interval.save(update_fields=['is_open', 'closed_at', 'updated_at'])
+
+        return PresenceInterval.objects.create(
+            session=session,
+            student=student,
+            arrived_at=observed_at,
+            last_seen_at=observed_at,
+            is_open=True,
+            verification_state=verification_state,
+        )
+
+    @staticmethod
+    @transaction.atomic
+    def _update_live_interval(session, student, observation, policy):
+        """Open or extend/merge the live PresenceInterval for real-time monitoring."""
+        return AttendanceService._touch_live_interval(
+            session, student, observation.observed_at, policy, observation.verification_state
+        )
 
     @staticmethod
     @transaction.atomic
     def verify_observation(observation, accepted: bool, verified_by):
         """Lecturer accepts or rejects a pending (auto_low) observation."""
-        from .models import AttendanceObservation
+        from .models import AttendanceObservation, PresenceInterval
 
         if observation.verification_state != AttendanceObservation.VerificationState.UNVERIFIED:
             raise ValueError('Observation is not pending verification.')
@@ -116,6 +165,29 @@ class AttendanceService:
         observation.verified_at = timezone.now()
         observation.save(update_fields=[
             'verification_state', 'verified_by', 'verified_at'])
+
+        # Synchronize live PresenceInterval verification state
+        intervals = PresenceInterval.objects.filter(
+            session=observation.session,
+            student=observation.student,
+            arrived_at__lte=observation.observed_at,
+            last_seen_at__gte=observation.observed_at,
+        )
+        if accepted:
+            intervals.update(verification_state=AttendanceObservation.VerificationState.ACCEPTED)
+        else:
+            # Only mark interval rejected if no other accepted/unverified observations cover it
+            still_covered = AttendanceObservation.objects.filter(
+                session=observation.session,
+                student=observation.student,
+                verification_state__in=[
+                    AttendanceObservation.VerificationState.ACCEPTED,
+                    AttendanceObservation.VerificationState.UNVERIFIED,
+                ],
+                observed_at__gte=observation.observed_at,
+            ).exists()
+            if not still_covered:
+                intervals.update(verification_state=AttendanceObservation.VerificationState.REJECTED)
         return observation
 
     @staticmethod
@@ -141,6 +213,14 @@ class AttendanceService:
         record.status = new_status
         record.is_overridden = True
         record.save(update_fields=['status', 'is_overridden', 'updated_at'])
+
+        from .models import AttendanceRecord
+        approved_count = AttendanceRecord.objects.filter(
+            session=record.session,
+            status__in=[AttendanceRecord.Status.PRESENT, AttendanceRecord.Status.LATE],
+        ).count()
+        record.session.total_approved = approved_count
+        record.session.save(update_fields=['total_approved'])
 
         logger.info(
             f'Override: {record.student_id} session {record.session_id}: '
@@ -193,12 +273,20 @@ class AttendanceService:
     @staticmethod
     def _broadcast_observation(session, observation, student):
         try:
+            from .models import AttendanceRecord
+            record = AttendanceRecord.objects.filter(
+                session=session, student=student
+            ).only('id').first()
             channel_layer = get_channel_layer()
             async_to_sync(channel_layer.group_send)(
                 f'session_{session.id}',
                 {
                     'type': 'attendance_update',
                     'data': {
+                        'id': str(record.id) if record else str(observation.id),
+                        'observation_id': str(observation.id),
+                        'record_id': str(record.id) if record else None,
+                        'session_id': str(session.id),
                         'student_id': str(student.id),
                         'student_name': student.full_name,
                         'student_number': student.student_id,

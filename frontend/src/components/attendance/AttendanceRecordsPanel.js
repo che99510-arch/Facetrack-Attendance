@@ -1,10 +1,12 @@
 import React, { useCallback, useEffect, useState } from 'react';
+import { useSelector } from 'react-redux';
 import toast from 'react-hot-toast';
 import {
   ArrowPathIcon, PencilSquareIcon, MagnifyingGlassIcon,
 } from '@heroicons/react/24/outline';
 import api from '../../services/api';
 import LoadingSpinner from '../common/LoadingSpinner';
+import { hasPermission } from '../../utils/roleRoutes';
 
 /**
  * Attendance records list with a manual-override drawer (Stage 2-F).
@@ -41,6 +43,8 @@ function errorMessage(err, fallback) {
 }
 
 export default function AttendanceRecordsPanel({ sessionId = null, title = 'Attendance Records' }) {
+  const { user } = useSelector((s) => s.auth);
+  const canOverride = user?.role !== 'technical_operator' && hasPermission(user, 'can_override_attendance');
   const [records, setRecords] = useState([]);
   const [loading, setLoading] = useState(true);
   const [loadError, setLoadError] = useState(null);
@@ -96,7 +100,10 @@ export default function AttendanceRecordsPanel({ sessionId = null, title = 'Atte
       });
       const updated = r.data.data;
       setRecords(prev => prev.map(rec => (rec.id === updated.id ? updated : rec)));
-      toast.success(`Status changed to ${prettyStatus(updated.status)}`);
+      const receiptNote = updated.receipt?.receipt_number
+        ? ` · Receipt v${updated.receipt.version} (${updated.receipt.receipt_number})`
+        : '';
+      toast.success(`Status changed to ${prettyStatus(updated.status)}${receiptNote}`);
       setSelected(null);
     } catch (err) {
       toast.error(errorMessage(err, 'Override failed'));
@@ -191,10 +198,14 @@ export default function AttendanceRecordsPanel({ sessionId = null, title = 'Atte
                     {Math.round((rec.attendance_percentage || 0) * 10) / 10}%
                   </td>
                   <td className="px-4 py-3 text-right">
-                    <button type="button" onClick={() => openOverride(rec)}
-                      className="btn-secondary text-xs inline-flex items-center gap-1.5">
-                      <PencilSquareIcon className="w-3.5 h-3.5" /> Override
-                    </button>
+                    {canOverride ? (
+                      <button type="button" onClick={() => openOverride(rec)}
+                        className="btn-secondary text-xs inline-flex items-center gap-1.5">
+                        <PencilSquareIcon className="w-3.5 h-3.5" /> Override
+                      </button>
+                    ) : (
+                      <span className="text-xs text-slate-500">Read-only</span>
+                    )}
                   </td>
                 </tr>
               ))}

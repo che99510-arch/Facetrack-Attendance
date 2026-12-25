@@ -84,9 +84,15 @@ export default function Footer() {
                 </Link>
               </li>
               <li>
-                <Link to="/register"
+                <Link to="/request-access"
                   className="text-sm text-slate-400 hover:text-white transition-colors">
-                  Get Started
+                  Request Access
+                </Link>
+              </li>
+              <li>
+                <Link to="/invite"
+                  className="text-sm text-slate-400 hover:text-white transition-colors">
+                  Invite Code
                 </Link>
               </li>
             </ul>

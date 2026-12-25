@@ -1,8 +1,9 @@
 import React from 'react';
-import { Link } from 'react-router-dom';
-import { useSelector } from 'react-redux';
-import { ShieldExclamationIcon } from '@heroicons/react/24/outline';
+import { Link, useNavigate } from 'react-router-dom';
+import { useDispatch, useSelector } from 'react-redux';
+import { ShieldExclamationIcon, ArrowRightOnRectangleIcon } from '@heroicons/react/24/outline';
 import { getDefaultRoute } from '../../utils/roleRoutes';
+import { logout } from '../../store/slices/authSlice';
 
 /**
  * /forbidden — shown when an authenticated user reaches a page their role
@@ -10,6 +11,14 @@ import { getDefaultRoute } from '../../utils/roleRoutes';
  */
 export default function ForbiddenPage() {
   const { user } = useSelector(s => s.auth);
+  const dispatch = useDispatch();
+  const navigate = useNavigate();
+
+  const handleSignOut = async () => {
+    await dispatch(logout());
+    navigate('/login', { replace: true });
+  };
+
   return (
     <div className="min-h-screen bg-slate-950 flex items-center justify-center p-4">
       <div className="card max-w-md text-center space-y-4">
@@ -20,10 +29,20 @@ export default function ForbiddenPage() {
           this is a mistake, contact your institution administrator.
         </p>
         <div className="flex items-center justify-center gap-3 pt-2">
-          <Link to={user ? getDefaultRoute(user.role) : '/login'}
+          <Link to={user ? getDefaultRoute(user) : '/login'}
             className="btn-primary text-sm">
-            Go to my dashboard
+            {user ? 'Go to my dashboard' : 'Sign in'}
           </Link>
+          {user && (
+            <button
+              type="button"
+              onClick={handleSignOut}
+              className="btn-secondary text-sm inline-flex items-center gap-1.5"
+            >
+              <ArrowRightOnRectangleIcon className="w-4 h-4" />
+              Sign out
+            </button>
+          )}
         </div>
       </div>
     </div>

@@ -13,7 +13,20 @@
  * Production / Docker: set REACT_APP_WS_URL=ws://your-host in .env.
  */
 
-const WS_BASE = (process.env.REACT_APP_WS_URL || 'ws://localhost:8000').replace(/\/$/, '');
+function resolveWsBase() {
+  const configured = (process.env.REACT_APP_WS_URL || '').trim();
+  if (configured) return configured.replace(/\/+$/, '');
+  if (typeof window !== 'undefined') {
+    const host = window.location.hostname;
+    if (host && host !== 'localhost' && host !== '127.0.0.1') {
+      const proto = window.location.protocol === 'https:' ? 'wss:' : 'ws:';
+      return `${proto}//${window.location.host}`;
+    }
+  }
+  return 'ws://localhost:8000';
+}
+
+const WS_BASE = resolveWsBase();
 
 class WebSocketManager {
   constructor() {

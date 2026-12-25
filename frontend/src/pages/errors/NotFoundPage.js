@@ -23,7 +23,7 @@ export default function NotFoundPage() {
         </p>
         <div className="flex items-center justify-center gap-3 pt-2">
           {user ? (
-            <Link to={getDefaultRoute(user.role)} className="btn-primary text-sm">
+            <Link to={getDefaultRoute(user)} className="btn-primary text-sm">
               Go to my dashboard
             </Link>
           ) : (

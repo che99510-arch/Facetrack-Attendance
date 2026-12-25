@@ -1,6 +1,6 @@
 from django.urls import path
 from .views import (
-    AttendancePolicyListView, AttendancePolicyDetailView,
+    AttendancePolicyListView, AttendancePolicyDetailView, AttendancePolicyPreviewView,
     PendingVerificationView, VerifyObservationView,
     AttendanceRecordListView, OverrideAttendanceView,
     FinalizeSessionView,
@@ -12,6 +12,7 @@ from .views import (
 urlpatterns = [
     # Policy management
     path('policies/', AttendancePolicyListView.as_view(), name='attendance-policy-list'),
+    path('policies/preview/', AttendancePolicyPreviewView.as_view(), name='attendance-policy-preview'),
     path('policies/<uuid:pk>/', AttendancePolicyDetailView.as_view(), name='attendance-policy-detail'),
 
     # Verification queue

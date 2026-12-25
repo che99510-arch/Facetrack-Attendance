@@ -179,7 +179,12 @@ export function BiometricConsentPolicyPage() {
       : '/public/consent-policy/';
     api.get(url)
       .then(r => setData(r.data.data))
-      .catch(err => setError(err.response?.data?.error?.detail || 'Policy not found.'))
+      .catch(err => setError(
+      err.response?.data?.error?.message
+      || err.response?.data?.error?.details?.detail
+      || err.response?.data?.detail
+      || 'Policy not found.'
+    ))
       .finally(() => setLoading(false));
   }, [version]);
 

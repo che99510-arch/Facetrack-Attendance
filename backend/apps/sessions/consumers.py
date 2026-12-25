@@ -85,6 +85,12 @@ class AttendanceSessionConsumer(AsyncWebsocketConsumer):
             **event['data']
         }))
 
+    async def unenrolled_face_alert(self, event):
+        await self.send(text_data=json.dumps({
+            'type': 'unenrolled_face_alert',
+            **event['data']
+        }))
+
     async def attendance_update(self, event):
         await self.send(text_data=json.dumps({
             'type': 'attendance_update',

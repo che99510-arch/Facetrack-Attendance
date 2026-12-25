@@ -6,7 +6,7 @@ import {
   CheckCircleIcon, XCircleIcon, UserIcon, ArrowPathIcon,
   VideoCameraIcon,
 } from '@heroicons/react/24/outline';
-import api from '../../services/api';
+import api, { extractApiErrorSync } from '../../services/api';
 import LoadingSpinner from '../../components/common/LoadingSpinner';
 import ConfidenceBadge from '../../components/common/ConfidenceBadge';
 import AttendanceRecordsPanel from '../../components/attendance/AttendanceRecordsPanel';
@@ -187,7 +187,7 @@ function SessionsTab() {
       const d = r.data.data;
       toast.success(`Finalized: ${d.records_created} created, ${d.records_updated} updated`);
     } catch (e) {
-      toast.error(e.response?.data?.detail || 'Finalization failed');
+      toast.error(extractApiErrorSync(e, 'Finalization failed'));
     } finally {
       setFinalizing(prev => ({ ...prev, [sessionId]: false }));
     }
@@ -250,9 +250,11 @@ function SessionsTab() {
           </button>
         ))}
         <div className="flex-1" />
-        <button onClick={() => setShowForm(v => !v)} className="btn-primary text-xs flex items-center gap-1.5">
-          {showForm ? 'Cancel' : '+ New Session'}
-        </button>
+        {canStart && (
+          <button onClick={() => setShowForm(v => !v)} className="btn-primary text-xs flex items-center gap-1.5">
+            {showForm ? 'Cancel' : '+ New Session'}
+          </button>
+        )}
         <button onClick={load} className="btn-secondary text-xs flex items-center gap-1.5">
           <ArrowPathIcon className="w-3.5 h-3.5" /> Refresh
         </button>
@@ -340,12 +342,14 @@ function SessionsTab() {
                 {sessions.map(s => (
                   <tr key={s.id} className="border-b border-slate-800/50 hover:bg-slate-800/30">
                     <td className="px-4 py-3 font-medium text-white">
-                      <Link to={`/lecturer/sessions/${s.id}`} className="hover:text-primary-400">
+                      <Link to={`/sessions/${s.id}`} className="hover:text-primary-400">
                         {s.course_detail?.course_code}
                       </Link>
-                      <span className="text-slate-500 text-xs ml-1">
-                        {s.classroom?.code && `· ${s.classroom.code}`}
-                      </span>
+                      {(s.classroom_detail?.code || (typeof s.classroom === 'object' && s.classroom?.code)) && (
+                        <span className="text-slate-500 text-xs ml-1">
+                          · {s.classroom_detail?.code || s.classroom?.code}
+                        </span>
+                      )}
                     </td>
                     <td className="px-4 py-3 text-slate-400">
                       {s.lecturer_detail?.full_name}

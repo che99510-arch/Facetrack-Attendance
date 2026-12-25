@@ -1,5 +1,5 @@
 from rest_framework import serializers
-from .models import Timetable
+from .models import Timetable, SectionSlot
 from apps.courses.serializers import CourseSerializer
 from apps.users.serializers import UserSerializer
 
@@ -27,3 +27,7 @@ class TimetableSerializer(serializers.ModelSerializer):
             if attrs['start_time'] >= attrs['end_time']:
                 raise serializers.ValidationError('Start time must be before end time.')
         return attrs
+
+
+# Re-export canonical flat SectionSlotSerializer so timetables and integration share one schema.
+from apps.integration.canonical_serializers import SectionSlotSerializer  # noqa: E402, F401

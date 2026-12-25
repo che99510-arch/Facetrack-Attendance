@@ -7,7 +7,8 @@ import {
   ArrowPathIcon, CpuChipIcon, CheckCircleIcon, ArrowRightIcon,
   ShieldCheckIcon, ChartBarIcon, ArrowDownTrayIcon,
 } from '@heroicons/react/24/outline';
-import api, { downloadFile } from '../../services/api';
+import api, { downloadFile, extractApiError, extractApiErrorSync } from '../../services/api';
+import { setInstitutionApplication } from '../../store/slices/authSlice';
 import StatCard from '../../components/common/StatCard';
 import LoadingSpinner from '../../components/common/LoadingSpinner';
 import {
@@ -25,43 +26,59 @@ import { hasPermission } from '../../utils/roleRoutes';
  *              (can_view_reports)
  */
 
+const OPERATIONAL_STATUSES = ['active', 'trial_active', 'trial'];
+
 const QUICK_ACTIONS = [
   {
     key: 'sync-students',
     label: 'Sync Students',
     endpoint: '/integration/sync-students/',
     perm: 'can_manage_integrations',
-    successMessage: r => `Students synced (${r?.synced ?? r?.created ?? 0} updated)`,
+    successMessage: (r) => {
+      if (r?.synced !== undefined || r?.created !== undefined) {
+        return `Students synced (${r.synced ?? r.created ?? 0} updated)`;
+      }
+      return r?.message || 'Student synchronization queued';
+    },
   },
   {
     key: 'sync-courses',
     label: 'Sync Courses',
     endpoint: '/integration/sync-courses/',
     perm: 'can_manage_integrations',
-    successMessage: r => `Courses synced (${r?.synced ?? r?.created ?? 0} updated)`,
+    successMessage: (r) => {
+      if (r?.synced !== undefined || r?.created !== undefined) {
+        return `Courses synced (${r.synced ?? r.created ?? 0} updated)`;
+      }
+      return r?.message || 'Course synchronization queued';
+    },
   },
   {
     key: 'train-embeddings',
     label: 'Train All Embeddings',
     endpoint: '/embeddings/train/',
     perm: 'can_manage_compliance',
-    successMessage: r => `Embedding training queued for ${r?.queued ?? r?.students ?? 'all'} students`,
+    successMessage: (r) => {
+      if (r?.queued !== undefined || r?.students !== undefined) {
+        return `Embedding training queued for ${r.queued ?? r.students} students`;
+      }
+      return r?.message || 'Full embedding training job queued';
+    },
   },
   {
     key: 'push-attendance',
     label: 'Push Pending Attendance',
     endpoint: '/integration/push-attendance/',
     perm: 'can_manage_integrations',
-    successMessage: r => `Pushed ${r?.pushed ?? r?.synced ?? 0} attendance records`,
+    successMessage: (r) => {
+      const count = r?.queued ?? r?.pushed ?? r?.synced ?? 0;
+      return r?.message || `Pushed ${count} attendance records`;
+    },
   },
 ];
 
 function actionError(err, fallback) {
-  return (
-    err?.response?.data?.error?.message ||
-    err?.response?.data?.detail ||
-    fallback
-  );
+  return extractApiErrorSync(err, fallback);
 }
 
 const ADMIN_ROLES = ['super_admin', 'school_admin', 'department_admin'];
@@ -104,12 +121,12 @@ export default function OverviewWorkspace() {
 /* ── Admin overview ─────────────────────────────────────────────── */
 
 function AdminOverview() {
-  const { user } = useSelector(s => s.auth);
+  const dispatch = useDispatch();
+  const { user, institutionApplication } = useSelector(s => s.auth);
   const [stats, setStats] = useState(null);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState(null);
   const [busyAction, setBusyAction] = useState(null);
-  const [application, setApplication] = useState(null);
 
   const loadStats = useCallback(() =>
     api.get('/admin-monitor/dashboard/')
@@ -118,19 +135,22 @@ function AdminOverview() {
 
   useEffect(() => {
     loadStats().finally(() => setLoading(false));
-    // Institution application status (registration lifecycle) — shown as a
-    // banner while the institution is still awaiting approval or rejected.
+    // Institution application status (registration lifecycle) — syncs into
+    // Redux so InstitutionStatusBanner and Overview stay consistent.
     api.get('/register/application/')
-      .then(r => setApplication(r.data.data || null))
+      .then(r => {
+        const payload = r.data?.data !== undefined ? r.data.data : r.data;
+        dispatch(setInstitutionApplication(payload));
+      })
       .catch(() => {});
-  }, [loadStats]);
+  }, [loadStats, dispatch]);
 
   const runQuickAction = async (action) => {
     if (busyAction) return;
     setBusyAction(action.key);
     try {
       const r = await api.post(action.endpoint);
-      toast.success(action.successMessage(r.data?.data || {}));
+      toast.success(action.successMessage(r.data?.data || r.data || {}));
       loadStats();
     } catch (err) {
       toast.error(actionError(err, `${action.label} failed`));
@@ -143,33 +163,49 @@ function AdminOverview() {
 
   const visibleActions = QUICK_ACTIONS.filter(a => hasPermission(user, a.perm));
 
-  // The institution is not operational yet (awaiting approval / rejected) —
-  // say so plainly instead of leaving the admin to guess why things fail.
-  const pendingApplication = application && application.is_operational === false
-    && !['trial_active', 'active', 'trial'].includes(application.status);
+  // The institution is not operational yet (awaiting approval / suspended / rejected) —
+  // say so plainly and disable write quick actions instead of letting them fail silently.
+  const instStatus = (institutionApplication?.status || user?.institution_status || '').toLowerCase();
+  const pendingApplication = Boolean(
+    institutionApplication && institutionApplication.is_operational === false
+    && !OPERATIONAL_STATUSES.includes(institutionApplication.status)
+  );
+  const isInstitutionRestricted = Boolean(
+    user && user.role !== 'super_admin' && user.institution
+    && (pendingApplication || (instStatus && !OPERATIONAL_STATUSES.includes(instStatus)))
+  );
 
   return (
     <div className="space-y-6">
       <WorkspaceError message={error} />
 
       {pendingApplication && (
-        <div className="card border-warning-500/40 bg-warning-500/5 flex items-start gap-3">
-          <ExclamationTriangleIcon className="w-5 h-5 text-yellow-400 mt-0.5 shrink-0" />
+        <div className={`card flex items-start gap-3 ${
+          institutionApplication.status === 'suspended'
+            ? 'border-red-500/40 bg-red-500/5'
+            : 'border-warning-500/40 bg-warning-500/5'
+        }`}>
+          <ExclamationTriangleIcon className={`w-5 h-5 mt-0.5 shrink-0 ${
+            institutionApplication.status === 'suspended' ? 'text-red-400' : 'text-yellow-400'
+          }`} />
           <div className="min-w-0">
             <p className="font-semibold text-white text-sm">
-              {application.status === 'rejected'
-                ? 'Your institution application was not approved'
-                : 'Your institution is awaiting platform approval'}
+              {institutionApplication.status === 'suspended'
+                ? 'Your institution is currently suspended'
+                : institutionApplication.status === 'rejected'
+                  ? 'Your institution application was not approved'
+                  : 'Your institution is awaiting platform approval'}
             </p>
             <p className="text-xs text-slate-400 mt-1">
-              {application.status === 'rejected'
-                ? (application.rejection_reason || 'Contact the platform administrator for details.')
-                : `Current status: ${String(application.status || '').replace(/_/g, ' ')}.
-                   A platform administrator will review your application and activate your trial.`}
+              {institutionApplication.status === 'suspended'
+                ? 'Operational actions are paused while this institution is suspended. Contact support@facetrack.app.'
+                : institutionApplication.status === 'rejected'
+                  ? (institutionApplication.rejection_reason || 'Contact the platform administrator for details.')
+                  : `Current status: ${String(institutionApplication.status || '').replace(/_/g, ' ')}. A platform administrator will review your application and activate your trial.`}
             </p>
-            {application.rejection_reason && application.status === 'rejected' && (
+            {institutionApplication.rejection_reason && institutionApplication.status === 'rejected' && (
               <p className="text-xs text-slate-400 mt-1">
-                Reason: {application.rejection_reason}
+                Reason: {institutionApplication.rejection_reason}
               </p>
             )}
           </div>
@@ -199,7 +235,9 @@ function AdminOverview() {
       {visibleActions.length > 0 && (
         <WorkspaceSection
           title="Quick Actions"
-          description="Actions run immediately and report their result."
+          description={isInstitutionRestricted
+            ? 'Write actions are disabled while your institution is not operational.'
+            : 'Actions run immediately and report their result.'}
         >
           <div className="flex flex-wrap gap-3">
             {visibleActions.map(action => {
@@ -209,8 +247,9 @@ function AdminOverview() {
                   key={action.key}
                   type="button"
                   onClick={() => runQuickAction(action)}
-                  disabled={!!busyAction}
+                  disabled={!!busyAction || isInstitutionRestricted}
                   aria-busy={isBusy}
+                  title={isInstitutionRestricted ? 'Institution is not operational yet' : action.label}
                   className="btn-secondary text-sm flex items-center gap-2
                              disabled:opacity-60 disabled:cursor-not-allowed"
                 >
@@ -315,7 +354,7 @@ function LecturerOverview() {
         ) : (
           <div className="space-y-3">
             {activeSessions.map(session => (
-              <Link key={session.id} to={`/lecturer/sessions/${session.id}`}
+              <Link key={session.id} to={`/sessions/${session.id}`}
                 className="flex items-center justify-between bg-slate-800 hover:bg-slate-700
                            rounded-lg px-4 py-3 transition-colors">
                 <div>
@@ -352,11 +391,14 @@ function ReportsTab() {
   useEffect(() => {
     api.get('/reporting/analytics/')
       .then(r => { setAnalytics(r.data.data); setError(null); })
-      .catch(() => setError('Failed to load analytics'))
+      .catch(err => setError(extractApiErrorSync(err, 'Failed to load analytics')))
       .finally(() => setLoadingAnalytics(false));
 
-    api.get('/courses/')
-      .then(r => setCourses(r.data.data?.results || []))
+    api.get('/courses/', { params: { page_size: 100 } })
+      .then(r => {
+        const payload = r.data?.data ?? r.data;
+        setCourses(Array.isArray(payload) ? payload : (payload?.results || []));
+      })
       .catch(() => {});
   }, []);
 
@@ -366,9 +408,11 @@ function ReportsTab() {
     setLoadingCourse(true);
     try {
       const r = await api.get(`/reporting/courses/${courseId}/`);
-      setCourseReport(r.data.data);
-    } catch {
-      toast.error('Failed to load course report');
+      const payload = r.data?.data ?? r.data;
+      setCourseReport(Array.isArray(payload) ? payload : []);
+    } catch (err) {
+      toast.error(extractApiErrorSync(err, 'Failed to load course report'));
+      setCourseReport(null);
     } finally {
       setLoadingCourse(false);
     }
@@ -380,11 +424,11 @@ function ReportsTab() {
     try {
       const course = courses.find(c => c.id === selectedCourse);
       const filename = `${course?.course_code || 'course'}_attendance.csv`;
-      await downloadFile(`/reporting/courses/${selectedCourse}/export/`, filename);
-      toast.success('Export downloaded');
+      const savedName = await downloadFile(`/reporting/courses/${selectedCourse}/export/`, filename);
+      toast.success(`Downloaded ${savedName}`);
     } catch (err) {
-      toast.error(
-        err.response?.data?.error?.message || 'Export failed — please try again');
+      const msg = await extractApiError(err, 'Export failed — please try again');
+      toast.error(msg);
     } finally {
       setExporting(false);
     }

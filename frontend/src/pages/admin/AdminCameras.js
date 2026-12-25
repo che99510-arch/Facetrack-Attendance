@@ -1,38 +1,49 @@
 import React, { useEffect, useState } from 'react';
 import toast from 'react-hot-toast';
 import { VideoCameraIcon, KeyIcon } from '@heroicons/react/24/outline';
-import api from '../../services/api';
+import api, { extractApiErrorSync } from '../../services/api';
 import LoadingSpinner from '../../components/common/LoadingSpinner';
 
 export default function AdminCameras() {
   const [cameras, setCameras] = useState([]);
   const [loading, setLoading] = useState(true);
   const [apiKeys, setApiKeys] = useState({});
+  const [busyAction, setBusyAction] = useState({});
 
   useEffect(() => {
     api.get('/cameras/')
       .then(r => setCameras(r.data.data?.results || []))
-      .catch(() => toast.error('Failed to load cameras'))
+      .catch(err => toast.error(extractApiErrorSync(err, 'Failed to load cameras')))
       .finally(() => setLoading(false));
   }, []);
 
   const issueKey = async (cameraId) => {
+    const key = `${cameraId}:key`;
+    if (busyAction[key]) return;
+    setBusyAction(prev => ({ ...prev, [key]: true }));
     try {
       const r = await api.post(`/cameras/${cameraId}/api-key/`);
       setApiKeys(prev => ({ ...prev, [cameraId]: r.data.data.api_key }));
       toast.success('API key issued — copy it now, it will not be shown again');
-    } catch {
-      toast.error('Failed to issue API key');
+    } catch (err) {
+      toast.error(extractApiErrorSync(err, 'Failed to issue API key'));
+    } finally {
+      setBusyAction(prev => ({ ...prev, [key]: false }));
     }
   };
 
   const testConnection = async (cameraId) => {
+    const key = `${cameraId}:test`;
+    if (busyAction[key]) return;
+    setBusyAction(prev => ({ ...prev, [key]: true }));
     try {
       const r = await api.post(`/cameras/${cameraId}/test/`);
       toast[r.data.data?.status === 'ok' ? 'success' : 'error'](
         r.data.data?.message || 'Test complete');
-    } catch {
-      toast.error('Camera test failed');
+    } catch (err) {
+      toast.error(extractApiErrorSync(err, 'Camera test failed'));
+    } finally {
+      setBusyAction(prev => ({ ...prev, [key]: false }));
     }
   };
 
@@ -76,10 +87,15 @@ export default function AdminCameras() {
                     {cam.health_status}
                   </span>
                   <button onClick={() => testConnection(cam.id)}
-                    className="btn-secondary text-xs">Test</button>
+                    disabled={!!busyAction[`${cam.id}:test`]}
+                    className="btn-secondary text-xs disabled:opacity-50">
+                    {busyAction[`${cam.id}:test`] ? 'Testing…' : 'Test'}
+                  </button>
                   <button onClick={() => issueKey(cam.id)}
-                    className="btn-secondary text-xs flex items-center gap-1">
-                    <KeyIcon className="w-3 h-3" /> Issue Key
+                    disabled={!!busyAction[`${cam.id}:key`]}
+                    className="btn-secondary text-xs flex items-center gap-1 disabled:opacity-50">
+                    <KeyIcon className="w-3 h-3" />
+                    {busyAction[`${cam.id}:key`] ? 'Issuing…' : 'Issue Key'}
                   </button>
                 </div>
               </div>

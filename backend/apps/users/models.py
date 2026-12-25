@@ -66,6 +66,9 @@ class User(AbstractBaseUser, PermissionsMixin):
     is_staff = models.BooleanField(default=False)
     # ── Stage 3: TOTP multi-factor authentication ─────────────────────────
     mfa_enabled = models.BooleanField(default=False)
+    # Monotonic counter incremented on password change/reset so all previously
+    # issued JWT access and refresh tokens are invalidated immediately.
+    token_version = models.PositiveIntegerField(default=1)
     # Fernet-encrypted base32 TOTP secret (never stored in plaintext)
     mfa_secret = models.TextField(blank=True, default='')
     # SHA-256 hashes of one-time recovery codes (JSON list)

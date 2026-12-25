@@ -56,6 +56,7 @@ class SMSConnectionSerializer(serializers.ModelSerializer):
                   'is_active', 'api_key_hint', 'has_api_key',
                   'has_webhook_secret', 'api_key_rotated_at',
                   'webhook_secret_rotated_at', 'field_mapping',
+                  'max_enrollment_drop_pct',
                   'created_at', 'updated_at']
         read_only_fields = ['id', 'institution', 'connection_status',
                             'last_checked_at', 'api_key_hint', 'has_api_key',
@@ -88,7 +89,19 @@ class SMSConnectionSerializer(serializers.ModelSerializer):
         return value
 
     def validate_field_mapping(self, value):
-        return _validate_mapping(value)
+        from .canonical import validate_mapping_config
+        try:
+            return validate_mapping_config(value)
+        except ValueError as exc:
+            raise serializers.ValidationError(str(exc))
+
+    def validate_max_enrollment_drop_pct(self, value):
+        if value is None:
+            return 25.0
+        if value < 0.0 or value > 100.0:
+            raise serializers.ValidationError(
+                'max_enrollment_drop_pct must be between 0 and 100.')
+        return float(value)
 
     def validate(self, attrs):
         adapter_type = attrs.get(
@@ -130,9 +143,9 @@ class SyncRunSerializer(serializers.ModelSerializer):
     class Meta:
         model = SyncRun
         fields = ['id', 'connection', 'connection_name', 'run_type', 'status',
-                  'records_fetched', 'records_created', 'records_updated',
-                  'records_failed', 'error_detail', 'started_at',
-                  'completed_at']
+                  'dry_run', 'records_fetched', 'records_created', 'records_updated',
+                  'records_failed', 'error_detail', 'hold_reason', 'diff_summary',
+                  'started_at', 'completed_at']
         read_only_fields = ['id', 'started_at', 'completed_at']
 
 

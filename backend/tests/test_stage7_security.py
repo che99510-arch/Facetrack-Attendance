@@ -272,6 +272,8 @@ def other_connection(db, other_inst):
 PUBLIC_ROUTES = {
     'api/v1/register/',
     'api/v1/register/verify/<str:token>/',
+    'api/v1/register/resend-verification/',
+    'api/v1/register/invite-codes/<str:code>/',
     'api/v1/register/proof/',
     'api/v1/register/invitations/<str:token>/',
     'api/v1/register/invitations/<str:token>/accept/',
@@ -303,6 +305,7 @@ def _fill(path):
     path = path.replace('<uuid:job_id>', str(uuid.uuid4()))
     path = path.replace('<uuid:session_id>', str(uuid.uuid4()))
     path = path.replace('<str:token>', 'not-a-real-token')
+    path = path.replace('<str:code>', 'not-a-real-code')
     path = path.replace('<str:receipt_number>', 'RCPT-NOPE')
     return '/' + path
 

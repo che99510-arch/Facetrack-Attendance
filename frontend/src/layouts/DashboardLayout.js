@@ -3,6 +3,8 @@ import { Outlet } from 'react-router-dom';
 import { useSelector, useDispatch } from 'react-redux';
 import Sidebar from '../components/layout/Sidebar';
 import TopBar from '../components/layout/TopBar';
+import InstitutionStatusBanner from '../components/common/InstitutionStatusBanner';
+import MfaSetupGate from '../components/common/MfaSetupGate';
 import { connectNotificationsWS, wsManager } from '../services/websocket';
 import { addNotification } from '../store/slices/notificationSlice';
 
@@ -28,16 +30,19 @@ export default function DashboardLayout() {
   }, [user, dispatch]);
 
   return (
-    <div className="flex h-screen bg-slate-950 overflow-hidden">
-      <Sidebar />
-      <div className={`flex-1 flex flex-col overflow-hidden transition-all duration-300 ${
-        sidebarOpen ? 'ml-64' : 'ml-16'
-      }`}>
-        <TopBar />
-        <main className="flex-1 overflow-y-auto p-6">
-          <Outlet />
-        </main>
+    <MfaSetupGate>
+      <div className="flex h-screen bg-slate-950 overflow-hidden">
+        <Sidebar />
+        <div className={`flex-1 flex flex-col overflow-hidden transition-all duration-300 ${
+          sidebarOpen ? 'ml-64' : 'ml-16'
+        }`}>
+          <TopBar />
+          <main className="flex-1 overflow-y-auto p-6">
+            <InstitutionStatusBanner />
+            <Outlet />
+          </main>
+        </div>
       </div>
-    </div>
+    </MfaSetupGate>
   );
 }

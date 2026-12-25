@@ -167,6 +167,15 @@ class EmbeddingEngine:
         from .models import deserialize_embedding as _deser
         return _deser(data)
 
+    @staticmethod
+    def l2_normalize(vec: np.ndarray) -> np.ndarray:
+        """Return a unit L2-normalised float32 vector (safe for zero vectors)."""
+        arr = np.asarray(vec, dtype=np.float32)
+        norm = float(np.linalg.norm(arr))
+        if norm > 1e-12:
+            return arr / norm
+        return arr
+
 
 # ---------------------------------------------------------------------------
 # EmbeddingCache (unchanged — now caches 512-D vectors instead of 128-D)
@@ -182,6 +191,54 @@ class EmbeddingCache:
         return f'embeddings_v2:course:{course_id}'   # v2 key avoids stale 128-D hits
 
     @staticmethod
+    def preload_student_embeddings(student_ids) -> dict:
+        """
+        Load L2-normalised InsightFace embeddings for an explicit collection
+        of student IDs (e.g. frozen SessionRosterSnapshot IDs).
+        """
+        from apps.embeddings.models import FaceEmbedding
+        from collections import defaultdict
+
+        id_list = [str(sid) for sid in student_ids if sid]
+        if not id_list:
+            return {}
+
+        templates: dict = defaultdict(list)
+        for emb in FaceEmbedding.objects.filter(
+                student_id__in=id_list, is_active=True,
+                student__is_active=True):
+            try:
+                vec = emb.get_vector()
+                templates[str(emb.student_id)].append(vec)
+            except Exception as e:
+                logger.warning(f'Could not decrypt embedding {emb.id}: {e}')
+
+        embeddings: dict = {}
+        for sid, vecs in templates.items():
+            avg = np.mean(vecs, axis=0).astype(np.float32)
+            embeddings[sid] = EmbeddingEngine.l2_normalize(avg)
+        return embeddings
+
+    @staticmethod
+    def preload_institution_non_roster_embeddings(institution_id, exclude_student_ids) -> dict:
+        """
+        Load L2-normalised InsightFace embeddings for active students in
+        ``institution_id`` who are NOT in ``exclude_student_ids`` (Tier 2 check).
+        """
+        from apps.embeddings.models import FaceEmbedding
+        from apps.students.models import Student
+        from collections import defaultdict
+
+        exclude_set = {str(sid) for sid in exclude_student_ids if sid}
+        qs = Student.objects.filter(institution_id=institution_id, is_active=True)
+        if exclude_set:
+            qs = qs.exclude(id__in=list(exclude_set))
+        candidate_ids = list(qs.values_list('id', flat=True))
+        if not candidate_ids:
+            return {}
+        return EmbeddingCache.preload_student_embeddings(candidate_ids)
+
+    @staticmethod
     def preload_course_embeddings(course_id: str) -> dict:
         """
         Returns {student_id: 512-D numpy float32 array} for all enrolled students.
@@ -194,30 +251,12 @@ class EmbeddingCache:
 
         logger.info(f'Loading InsightFace embeddings for course {course_id}')
         from apps.courses.models import CourseRegistration
-        from apps.embeddings.models import FaceEmbedding
-        from collections import defaultdict
 
         student_ids = list(CourseRegistration.objects.filter(
             course_id=course_id
         ).values_list('student_id', flat=True))
 
-        templates: dict = defaultdict(list)
-        for emb in FaceEmbedding.objects.filter(
-                student_id__in=student_ids, is_active=True):
-            try:
-                vec = emb.get_vector()
-                # Accept both 128-D (legacy dlib) and 512-D (InsightFace)
-                templates[str(emb.student_id)].append(vec)
-            except Exception as e:
-                logger.warning(f'Could not decrypt embedding {emb.id}: {e}')
-
-        embeddings: dict = {}
-        for sid, vecs in templates.items():
-            avg = np.mean(vecs, axis=0).astype(np.float32)
-            norm = np.linalg.norm(avg)
-            if norm > 0:
-                avg = avg / norm
-            embeddings[sid] = avg
+        embeddings = EmbeddingCache.preload_student_embeddings(student_ids)
 
         cache.set(cache_key, embeddings, EMBEDDING_CACHE_TTL)
         logger.info(f'Cached {len(embeddings)} InsightFace embeddings for course {course_id}')

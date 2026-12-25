@@ -118,27 +118,33 @@ export default function Hero() {
               school management systems.
             </p>
 
-            <div className="mt-8 flex flex-col sm:flex-row gap-3">
-              <Link to="/register"
+            <div className="mt-8 flex flex-col sm:flex-row flex-wrap gap-3">
+              <Link to="/request-access"
                 className="inline-flex items-center justify-center gap-2 px-6 py-3 rounded-xl
                            text-sm font-semibold text-white bg-primary-600 hover:bg-primary-500
                            shadow-lg shadow-primary-600/30 transition-colors">
-                Get Started <ArrowRightIcon className="w-4 h-4" />
+                Request Access <ArrowRightIcon className="w-4 h-4" />
+              </Link>
+              <Link to="/invite"
+                className="inline-flex items-center justify-center gap-2 px-6 py-3 rounded-xl
+                           text-sm font-semibold text-primary-200 bg-primary-500/10 border border-primary-500/35
+                           hover:bg-primary-500/20 hover:border-primary-400/60 transition-colors">
+                Have an Invite Code?
               </Link>
               <a href="#how-it-works"
-                className="inline-flex items-center justify-center gap-2 px-6 py-3 rounded-xl
+                className="inline-flex items-center justify-center gap-2 px-5 py-3 rounded-xl
                            text-sm font-semibold text-slate-200 bg-slate-900 border border-slate-700
                            hover:bg-slate-800 hover:border-slate-600 transition-colors">
                 <PlayIcon className="w-4 h-4 text-primary-300" />
-                Explore How It Works
+                How It Works
               </a>
             </div>
 
             <dl className="mt-10 grid grid-cols-3 gap-4 max-w-md">
               {[
-                ['8', 'integrated modules'],
-                ['7', 'user roles'],
-                ['RBAC', 'tenant isolation'],
+                ['4', 'RBAC scopes'],
+                ['30-day', 'pilot ready'],
+                ['Tenant', 'isolated'],
               ].map(([v, l]) => (
                 <div key={l}>
                   <dt className="text-2xl font-bold text-white">{v}</dt>

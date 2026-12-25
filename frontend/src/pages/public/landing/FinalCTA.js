@@ -5,7 +5,7 @@ import { Reveal } from './LandingPrimitives';
 
 /**
  * Final call to action — closes the landing page with the primary
- * conversion action (Get Started → existing /register flow).
+ * conversion action (Request Access → /request-access + Redeem Invite Code → /invite).
  */
 export default function FinalCTA() {
   return (
@@ -38,12 +38,20 @@ export default function FinalCTA() {
 
           <div className="mt-9 flex flex-col sm:flex-row items-center justify-center gap-3">
             <Link
-              to="/register"
+              to="/request-access"
               className="w-full sm:w-auto inline-flex items-center justify-center gap-2 px-6 py-3 rounded-xl
                          text-sm font-semibold text-white bg-primary-600 hover:bg-primary-500
                          shadow-lg shadow-primary-600/30 transition-colors"
             >
-              Get Started <ArrowRightIcon className="w-4 h-4" />
+              Request Access <ArrowRightIcon className="w-4 h-4" />
+            </Link>
+            <Link
+              to="/invite"
+              className="w-full sm:w-auto inline-flex items-center justify-center gap-2 px-6 py-3 rounded-xl
+                         text-sm font-semibold text-primary-200 bg-primary-500/10 border border-primary-500/35
+                         hover:bg-primary-500/20 hover:border-primary-400/60 transition-colors"
+            >
+              Redeem Invite Code
             </Link>
             <a
               href="#how-it-works"
@@ -57,7 +65,7 @@ export default function FinalCTA() {
           </div>
 
           <p className="mt-5 text-xs text-slate-500">
-            Start with a 30-day trial — no payment required. Already registered?{' '}
+            Request a 30-day institutional pilot, or activate immediately with a single-use invite code. Already registered?{' '}
             <Link to="/login" className="text-primary-300 hover:text-primary-200 underline underline-offset-2">
               Sign in
             </Link>

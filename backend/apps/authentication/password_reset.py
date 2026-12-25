@@ -152,13 +152,16 @@ class PasswordResetConfirmView(APIView):
                             status=status.HTTP_400_BAD_REQUEST)
 
         user.set_password(data['new_password'])
-        user.save(update_fields=['password', 'updated_at'])
+        user.token_version = int(getattr(user, 'token_version', 1)) + 1
+        user.save(update_fields=['password', 'token_version', 'updated_at'])
         token.used_at = now
         token.save(update_fields=['used_at'])
 
-        # Any other outstanding tokens are now moot.
+        # Any other outstanding reset tokens and active JWT sessions are now revoked.
         PasswordResetToken.objects.filter(
             user=user, used_at__isnull=True).update(used_at=now)
+        from .views import revoke_all_user_sessions
+        revoke_all_user_sessions(user)
 
         AuditService.log(
             user=user, action='PASSWORD_RESET_COMPLETED',

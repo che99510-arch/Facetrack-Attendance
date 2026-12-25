@@ -19,6 +19,9 @@ class Classroom(models.Model):
     code = models.CharField(max_length=50)
     name = models.CharField(max_length=200, blank=True)
     capacity = models.PositiveIntegerField(default=0)
+    building = models.CharField(max_length=120, blank=True, default='')
+    floor = models.CharField(max_length=60, blank=True, default='')
+    notes = models.TextField(blank=True, default='')
     external_id = models.CharField(max_length=100, blank=True)
     created_at = models.DateTimeField(auto_now_add=True)
 
@@ -101,3 +104,47 @@ class AttendanceSession(models.Model):
         if self.total_registered == 0:
             return 0
         return round((finalized / self.total_registered) * 100, 1)
+
+
+class SessionRosterSnapshot(models.Model):
+    """
+    Immutable roster snapshot frozen when a session is created or started.
+
+    Protects historical attendance and finalization from retroactive drift
+    when subsequent SMS syncs add, rename, or drop enrollments.
+    """
+    id = models.UUIDField(primary_key=True, default=uuid.uuid4, editable=False)
+    session = models.ForeignKey(
+        AttendanceSession, on_delete=models.CASCADE,
+        related_name='roster_snapshots', db_index=True)
+    institution = models.ForeignKey(
+        'institutions.Institution', on_delete=models.CASCADE,
+        related_name='session_roster_snapshots', db_index=True)
+    student = models.ForeignKey(
+        'students.Student', on_delete=models.CASCADE,
+        related_name='session_roster_snapshots', db_index=True)
+    student_code = models.CharField(max_length=100)
+    student_name = models.CharField(max_length=255)
+    course_code = models.CharField(max_length=50, blank=True, default='')
+    external_student_id = models.CharField(max_length=150, blank=True, default='')
+    section_slot_code = models.CharField(max_length=100, blank=True, default='')
+    snapshot_version = models.PositiveIntegerField(default=1)
+    frozen_at = models.DateTimeField(db_index=True)
+    is_enrolled_at_freeze = models.BooleanField(default=True)
+    metadata = models.JSONField(default=dict, blank=True)
+
+    class Meta:
+        db_table = 'session_roster_snapshots'
+        ordering = ['student_code']
+        constraints = [
+            models.UniqueConstraint(
+                fields=['session', 'student'],
+                name='uniq_session_roster_snapshot_student'),
+        ]
+        indexes = [
+            models.Index(fields=['session', 'student_code']),
+            models.Index(fields=['institution', 'frozen_at']),
+        ]
+
+    def __str__(self):
+        return f'Snapshot {self.student_code} @ {self.session_id}'

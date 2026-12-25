@@ -1,7 +1,7 @@
 import React, { useEffect, useState } from 'react';
 import toast from 'react-hot-toast';
 import { CheckCircleIcon } from '@heroicons/react/24/outline';
-import api from '../../services/api';
+import api, { extractApiErrorSync } from '../../services/api';
 import LoadingSpinner from '../../components/common/LoadingSpinner';
 
 const STATUS_STYLE = {
@@ -21,7 +21,7 @@ export default function AdminSessions() {
   useEffect(() => {
     api.get('/sessions/', { params: { page_size: 50 } })
       .then(r => setSessions(r.data.data?.results || []))
-      .catch(() => toast.error('Failed to load sessions'))
+      .catch(err => toast.error(extractApiErrorSync(err, 'Failed to load sessions')))
       .finally(() => setLoading(false));
   }, []);
 
@@ -34,7 +34,7 @@ export default function AdminSessions() {
       const d = r.data.data;
       toast.success(`Finalized: ${d.records_created} created, ${d.records_updated} updated`);
     } catch (e) {
-      toast.error(e.response?.data?.detail || 'Finalization failed');
+      toast.error(extractApiErrorSync(e, 'Finalization failed'));
     } finally {
       setFinalizing(prev => ({ ...prev, [sessionId]: false }));
     }
@@ -73,9 +73,11 @@ export default function AdminSessions() {
                 <tr key={s.id} className="border-b border-slate-800/50 hover:bg-slate-800/30">
                   <td className="px-4 py-3 font-medium text-white">
                     {s.course_detail?.course_code}
-                    <span className="text-slate-500 text-xs ml-1">
-                      {s.classroom?.code && `· ${s.classroom.code}`}
-                    </span>
+                    {(s.classroom_detail?.code || (typeof s.classroom === 'object' && s.classroom?.code)) && (
+                      <span className="text-slate-500 text-xs ml-1">
+                        · {s.classroom_detail?.code || s.classroom?.code}
+                      </span>
+                    )}
                   </td>
                   <td className="px-4 py-3 text-slate-400">
                     {s.lecturer_detail?.full_name}

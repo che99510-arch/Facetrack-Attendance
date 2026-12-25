@@ -4,7 +4,7 @@ from .models import (Institution, InstitutionSettings, Faculty,
 
 
 class InstitutionRegistrationSerializer(serializers.Serializer):
-    """Public registration intake (Stage 3 Track A) — no auth required."""
+    """Public registration intake (two-track onboarding) — no auth required."""
     institution_name = serializers.CharField(max_length=200)
     institution_code = serializers.CharField(max_length=32)
     email = serializers.EmailField()
@@ -21,6 +21,8 @@ class InstitutionRegistrationSerializer(serializers.Serializer):
                                     allow_blank=True, default='')
     notes = serializers.CharField(max_length=2000, required=False,
                                   allow_blank=True, default='')
+    invite_code = serializers.CharField(max_length=128, required=False,
+                                        allow_blank=True, default='')
 
     def validate_institution_code(self, value):
         code = value.strip().upper()

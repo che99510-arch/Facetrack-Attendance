@@ -37,6 +37,14 @@
 | celery_beat | facetrack-backend | - | Scheduled task scheduler |
 | flower | mher/flower | 5555 | Celery monitoring |
 
+## Local Development & Headless Linux Notes
+
+- **OpenCV headless wheel**: `backend/requirements.txt` installs `insightface==2.1`, which pulls GUI `opencv-python`. On headless Linux servers or container sandboxes without `libGL.so.1`, replace it after `pip install -r backend/requirements.txt`:
+  ```bash
+  pip uninstall -y opencv-python && pip install --force-reinstall --no-deps opencv-python-headless==4.10.0.84
+  ```
+- **Frontend install workaround**: `frontend/package-lock.json` is intentionally left untouched for now; run `npm install --no-package-lock --no-audit --no-fund` inside `frontend/` before running `npm start`, `npm test -- --watchAll=false`, or `npm run build`.
+
 ## Environment Variables
 
 See `.env.example` for all required variables.

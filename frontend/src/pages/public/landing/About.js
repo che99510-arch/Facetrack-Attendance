@@ -47,11 +47,17 @@ export default function About() {
             title="A focused attendance intelligence layer for modern institutions"
             description="FaceTrack is a modular attendance service that captures, verifies, approves and synchronises classroom attendance using facial recognition. It is not a replacement for your School Management System — it is the intelligence layer that makes attendance reliable."
           />
-          <div className="mt-8">
-            <Link to="/register"
+          <div className="mt-8 flex flex-wrap gap-3">
+            <Link to="/request-access"
               className="inline-flex items-center gap-2 px-5 py-2.5 rounded-xl text-sm font-semibold
                          text-white bg-primary-600 hover:bg-primary-500 shadow-lg shadow-primary-600/25 transition-colors">
-              Start your free trial <ArrowRightIcon className="w-4 h-4" />
+              Request Access <ArrowRightIcon className="w-4 h-4" />
+            </Link>
+            <Link to="/invite"
+              className="inline-flex items-center gap-2 px-5 py-2.5 rounded-xl text-sm font-semibold
+                         text-primary-200 bg-primary-500/10 border border-primary-500/30
+                         hover:bg-primary-500/20 transition-colors">
+              Have an invite code?
             </Link>
           </div>
         </Reveal>

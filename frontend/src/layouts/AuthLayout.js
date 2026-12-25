@@ -1,17 +1,36 @@
 import React from 'react';
-import { Outlet, Navigate } from 'react-router-dom';
+import { Outlet, Navigate, useLocation } from 'react-router-dom';
 import { useSelector } from 'react-redux';
 import { getDefaultRoute } from '../utils/roleRoutes';
 
+const NON_OPERATIONAL_INSTITUTION_STATUSES = new Set([
+  'intake', 'pending_verification', 'pending_approval',
+  'proof_verified', 'rejected', 'suspended', 'expired',
+]);
+
 export default function AuthLayout() {
   const { isAuthenticated, user } = useSelector(s => s.auth);
+  const location = useLocation();
 
-  // Already signed in: send the user to *their* landing page. The previous
-  // implementation ignored the role here and sent everyone non-platform to
-  // /lecturer, which combined with RoleRoute bounced department admins in a
-  // redirect loop.
-  if (isAuthenticated && user) {
-    return <Navigate to={getDefaultRoute(user.role)} replace />;
+  // Allow authenticated users to visit /invite, /invite/:token, /request-access,
+  // or /register (e.g., pending school_admin redeeming an invite code, or verifying email).
+  const allowWhileAuthenticated = (
+    location.pathname === '/invite'
+    || location.pathname.startsWith('/invite/')
+    || location.pathname === '/request-access'
+    || location.pathname === '/register'
+    || location.pathname.startsWith('/register/verify/')
+  );
+
+  if (isAuthenticated && user && !allowWhileAuthenticated) {
+    if (
+      user.role === 'school_admin'
+      && user.institution
+      && NON_OPERATIONAL_INSTITUTION_STATUSES.has((user.institution_status || '').toLowerCase())
+    ) {
+      return <Navigate to="/onboarding/pending" replace />;
+    }
+    return <Navigate to={getDefaultRoute(user)} replace />;
   }
 
   return (

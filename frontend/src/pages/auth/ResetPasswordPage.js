@@ -48,6 +48,7 @@ export default function ResetPasswordPage() {
       await api.post('/auth/password-reset/confirm/', {
         token,
         new_password: form.new_password,
+        confirm_password: form.confirm_password,
       });
       setDone(true);
       toast.success('Password updated — you can now sign in');

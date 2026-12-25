@@ -432,8 +432,11 @@ class TestCameraHealthAndKeys:
         data = r.json()['data']
         assert data['total'] == 4
         assert data['online'] == 2
+        assert data['connecting'] == 1
+        assert data['processing'] == 0
+        assert data['degraded'] == 0
         assert data['offline'] == 1
-        assert data['unknown'] == 1
+        assert data['unknown'] == 0
         assert data['with_key'] == 1
 
     def test_test_endpoint_updates_health(self, api, tech_operator, inst):

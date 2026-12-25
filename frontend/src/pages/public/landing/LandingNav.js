@@ -8,7 +8,7 @@ import { NAV_LINKS } from './landingData';
  * Sticky top navigation for the landing page.
  *  - Tracks the section currently in view to highlight the active link.
  *  - Collapses to a slide-down menu on small screens.
- *  - Sign In → /login, Get Started → /register (existing auth routes).
+ *  - Sign In → /login, Invite Code → /invite, Request Access → /request-access.
  */
 export default function LandingNav() {
   const [scrolled, setScrolled] = useState(false);
@@ -78,14 +78,18 @@ export default function LandingNav() {
         </div>
 
         {/* Desktop actions */}
-        <div className="hidden lg:flex items-center gap-3">
+        <div className="hidden lg:flex items-center gap-2.5">
           <Link to="/login"
-            className="px-4 py-2 rounded-lg text-sm font-medium text-slate-200 hover:text-white hover:bg-slate-800/60 transition-colors">
+            className="px-3.5 py-2 rounded-lg text-sm font-medium text-slate-200 hover:text-white hover:bg-slate-800/60 transition-colors">
             Sign In
           </Link>
-          <Link to="/register"
+          <Link to="/invite"
+            className="px-3.5 py-2 rounded-lg text-sm font-medium text-primary-300 hover:text-primary-200 border border-primary-500/30 hover:border-primary-400/60 bg-primary-500/5 transition-colors">
+            Invite Code
+          </Link>
+          <Link to="/request-access"
             className="px-4 py-2 rounded-lg text-sm font-semibold text-white bg-primary-600 hover:bg-primary-500 shadow-lg shadow-primary-600/25 transition-colors">
-            Get Started
+            Request Access
           </Link>
         </div>
 
@@ -126,9 +130,13 @@ export default function LandingNav() {
                 className="px-4 py-2.5 rounded-lg text-center text-sm font-medium text-slate-200 bg-slate-800/70 hover:bg-slate-800 transition-colors">
                 Sign In
               </Link>
-              <Link to="/register" onClick={() => setOpen(false)}
+              <Link to="/invite" onClick={() => setOpen(false)}
+                className="px-4 py-2.5 rounded-lg text-center text-sm font-medium text-primary-300 border border-primary-500/30 hover:bg-primary-500/10 transition-colors">
+                Invite Code
+              </Link>
+              <Link to="/request-access" onClick={() => setOpen(false)}
                 className="px-4 py-2.5 rounded-lg text-center text-sm font-semibold text-white bg-primary-600 hover:bg-primary-500 transition-colors">
-                Get Started
+                Request Access
               </Link>
             </div>
           </div>

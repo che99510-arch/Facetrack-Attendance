@@ -16,6 +16,7 @@ import api from '../../services/api';
 import ConfidenceBadge from '../../components/common/ConfidenceBadge';
 import LoadingSpinner from '../../components/common/LoadingSpinner';
 import AttendanceRecordsPanel from '../../components/attendance/AttendanceRecordsPanel';
+import { playAlertTone } from '../../utils/alertAudio';
 
 const FRAME_INTERVAL_MS = 3000; // capture every 3 seconds
 
@@ -29,27 +30,8 @@ const FRAME_INTERVAL_MS = 3000; // capture every 3 seconds
  * click). Failures (e.g. no audio device, autoplay policy) are swallowed so
  * an alert can never break the recognition loop.
  */
-let audioCtx = null;
 function playAlertSound() {
-  try {
-    const Ctx = window.AudioContext || window.webkitAudioContext;
-    if (!Ctx) return;
-    if (!audioCtx) audioCtx = new Ctx();
-    if (audioCtx.state === 'suspended') audioCtx.resume();
-    const now = audioCtx.currentTime;
-    [880, 660].forEach((freq, i) => {
-      const osc = audioCtx.createOscillator();
-      const gain = audioCtx.createGain();
-      osc.type = 'sine';
-      osc.frequency.value = freq;
-      gain.gain.setValueAtTime(0.0001, now + i * 0.18);
-      gain.gain.exponentialRampToValueAtTime(0.25, now + i * 0.18 + 0.02);
-      gain.gain.exponentialRampToValueAtTime(0.0001, now + i * 0.18 + 0.16);
-      osc.connect(gain).connect(audioCtx.destination);
-      osc.start(now + i * 0.18);
-      osc.stop(now + i * 0.18 + 0.17);
-    });
-  } catch (_) { /* audio unavailable — non-fatal */ }
+  playAlertTone('unknown');
 }
 
 export default function LecturerSession() {
@@ -106,11 +88,22 @@ export default function LecturerSession() {
       case 'attendance_update':
         dispatch(addRecognizedStudent(data));
         if (data.requires_review) {
-          setPendingApprovals(prev => [data, ...prev]);
+          // Reload authoritative pending records from the server so Approve/Reject
+          // always operate on valid AttendanceRecord UUIDs (never /undefined/).
+          api.get('/attendance/pending/', { params: { session: sessionId } })
+            .then(r => setPendingApprovals(r.data.data?.results || []))
+            .catch(() => {
+              if (data.id && data.id !== 'undefined') {
+                setPendingApprovals(prev => [data, ...prev]);
+              }
+            });
         }
         break;
       case 'unknown_face_alert':
-        dispatch(addUnknownFaceAlert(data));
+        dispatch(addUnknownFaceAlert({
+          ...data,
+          id: data.id || data.unknown_face_id || `unk-${Date.now()}`,
+        }));
         toast.error('⚠️ Unknown face detected!', { duration: 6000 });
         // Play alert sound (synthesised — no asset dependency)
         playAlertSound();
@@ -129,7 +122,7 @@ export default function LecturerSession() {
       default:
         break;
     }
-  }, [dispatch]);
+  }, [dispatch, sessionId]);
 
   // Frame capture loop
   const startFrameCapture = useCallback(() => {
@@ -542,14 +535,14 @@ export default function LecturerSession() {
                 Unknown Faces ({unknownFaceAlerts.length})
               </h3>
               <div className="space-y-2 max-h-48 overflow-y-auto">
-                {unknownFaceAlerts.map(alert => (
-                  <div key={alert.id}
+                {unknownFaceAlerts.map((alert, idx) => (
+                  <div key={alert.id || alert.unknown_face_id || idx}
                     className="bg-red-900/20 border border-red-900/50 rounded-lg px-3 py-2">
                     <p className="text-xs text-red-300">
                       Detected at {new Date(alert.timestamp).toLocaleTimeString()}
                     </p>
                     <p className="text-xs text-slate-400 mt-0.5">
-                      Confidence: {Math.round((alert.confidence || 0) * 100)}%
+                      Confidence: {Math.round((alert.confidence || alert.confidence_score || 0) * 100)}%
                     </p>
                   </div>
                 ))}

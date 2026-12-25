@@ -54,6 +54,12 @@ class SchoolSystemAdapter(ABC):
     def fetch_classrooms(self, params: dict = None) -> list:
         return []
 
+    def fetch_org_nodes(self, params: dict = None) -> list:
+        return []
+
+    def fetch_section_slots(self, params: dict = None) -> list:
+        return []
+
     @abstractmethod
     def health_check(self) -> bool:
         pass
@@ -194,6 +200,8 @@ class SimulatedSMSAdapter(SchoolSystemAdapter):
     def fetch_timetables(self, params=None): return self._get('/sms/timetables/', params)
     def fetch_course_registrations(self, params=None): return self._get('/sms/registrations/', params)
     def fetch_classrooms(self, params=None): return self._get('/sms/classrooms/', params)
+    def fetch_org_nodes(self, params=None): return self._get('/sms/org-nodes/', params)
+    def fetch_section_slots(self, params=None): return self._get('/sms/section-slots/', params)
 
     def health_check(self) -> bool:
         try:
@@ -217,6 +225,8 @@ class MockSchoolSystemAdapter(SchoolSystemAdapter):
     def fetch_timetables(self, p=None): return []
     def fetch_course_registrations(self, p=None): return []
     def fetch_classrooms(self, p=None): return []
+    def fetch_org_nodes(self, p=None): return []
+    def fetch_section_slots(self, p=None): return []
     def health_check(self): return True
 
 

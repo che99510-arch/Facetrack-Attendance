@@ -3,7 +3,7 @@ import {
   CpuChipIcon, ArrowUpTrayIcon, DocumentArrowUpIcon,
   PhotoIcon, CheckCircleIcon, XCircleIcon,
 } from '@heroicons/react/24/outline';
-import api from '../../services/api';
+import api, { extractApiErrorSync } from '../../services/api';
 import { connectBulkEnrollWS, wsManager } from '../../services/websocket';
 import LoadingSpinner from '../../components/common/LoadingSpinner';
 import StatCard from '../../components/common/StatCard';
@@ -20,6 +20,7 @@ export default function AdminEmbeddings() {
   const [uploading, setUploading] = useState(false);
   const [detailJob, setDetailJob] = useState(null);
   const [detailLoading, setDetailLoading] = useState(false);
+  const [trainingAll, setTrainingAll] = useState(false);
   const pollRef = useRef(null);
 
   const fetchStatus = () => {
@@ -76,11 +77,18 @@ export default function AdminEmbeddings() {
   }, []);
 
   const handleTrainAll = async () => {
+    if (trainingAll) return;
+    setTrainingAll(true);
     try {
-      await api.post('/embeddings/train/');
-      toast.success('Full training job queued');
+      const r = await api.post('/embeddings/train/');
+      const payload = r.data?.data || r.data || {};
+      toast.success(payload.message || 'Full training job queued');
       setTimeout(fetchStatus, 2000);
-    } catch { toast.error('Failed to queue training'); }
+    } catch (err) {
+      toast.error(extractApiErrorSync(err, 'Failed to queue training'));
+    } finally {
+      setTrainingAll(false);
+    }
   };
 
   const handleBulkUpload = async (e) => {
@@ -119,8 +127,15 @@ export default function AdminEmbeddings() {
             Face template coverage, bulk enrollment, and training status.
           </p>
         </div>
-        <button onClick={handleTrainAll} className="btn-primary flex items-center gap-2">
-          <CpuChipIcon className="w-4 h-4" /> Train All
+        <button
+          type="button"
+          onClick={handleTrainAll}
+          disabled={trainingAll}
+          aria-busy={trainingAll}
+          className="btn-primary flex items-center gap-2 disabled:opacity-60"
+        >
+          <CpuChipIcon className="w-4 h-4" />
+          {trainingAll ? 'Queueing…' : 'Train All'}
         </button>
       </div>
 

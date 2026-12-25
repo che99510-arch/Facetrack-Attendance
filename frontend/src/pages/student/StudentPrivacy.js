@@ -4,7 +4,7 @@ import {
   ArrowDownTrayIcon, TrashIcon, ExclamationTriangleIcon,
   CheckCircleIcon, ShieldCheckIcon,
 } from '@heroicons/react/24/outline';
-import api from '../../services/api';
+import api, { extractApiErrorSync } from '../../services/api';
 
 /**
  * Student data-rights page (Phase C7-F).
@@ -31,10 +31,10 @@ export default function StudentPrivacy() {
       document.body.appendChild(a);
       a.click();
       a.remove();
-      URL.revokeObjectURL(url);
+      setTimeout(() => URL.revokeObjectURL(url), 1000);
       toast.success('Data export downloaded');
     } catch (e) {
-      toast.error(e.response?.data?.error?.detail || 'Export failed');
+      toast.error(extractApiErrorSync(e, 'Export failed'));
     } finally {
       setExporting(false);
     }
@@ -50,7 +50,7 @@ export default function StudentPrivacy() {
       setConfirming(false);
       toast.success('Your biometric data has been deleted');
     } catch (e) {
-      toast.error(e.response?.data?.error?.detail || 'Deletion failed');
+      toast.error(extractApiErrorSync(e, 'Deletion failed'));
     } finally {
       setDeleting(false);
     }
