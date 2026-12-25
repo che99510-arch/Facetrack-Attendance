@@ -5,6 +5,7 @@ Covers SMS connector CRUD, adapter selection, field-mapping configuration,
 health/diagnostics, sync runs and per-record synchronization logs.
 """
 from rest_framework import serializers
+from .adapter import REST_AUTH_SCHEMES, REST_ENDPOINT_KEYS
 from .models import SMSConnection, SynchronizationLog, SyncRun
 
 
@@ -56,7 +57,9 @@ class SMSConnectionSerializer(serializers.ModelSerializer):
                   'is_active', 'api_key_hint', 'has_api_key',
                   'has_webhook_secret', 'api_key_rotated_at',
                   'webhook_secret_rotated_at', 'field_mapping',
-                  'max_enrollment_drop_pct',
+                  'max_enrollment_drop_pct', 'auth_scheme',
+                  'api_key_header_name', 'auth_username',
+                  'endpoint_overrides', 'verify_tls',
                   'created_at', 'updated_at']
         read_only_fields = ['id', 'institution', 'connection_status',
                             'last_checked_at', 'api_key_hint', 'has_api_key',
@@ -103,6 +106,46 @@ class SMSConnectionSerializer(serializers.ModelSerializer):
                 'max_enrollment_drop_pct must be between 0 and 100.')
         return float(value)
 
+    def validate_auth_scheme(self, value):
+        scheme = (value or 'bearer').strip().lower()
+        if scheme not in REST_AUTH_SCHEMES:
+            raise serializers.ValidationError(
+                f'auth_scheme must be one of {list(REST_AUTH_SCHEMES)}.')
+        return scheme
+
+    def validate_api_key_header_name(self, value):
+        name = (value or 'X-API-Key').strip() or 'X-API-Key'
+        if len(name) > 60:
+            raise serializers.ValidationError(
+                'api_key_header_name must be 60 characters or fewer.')
+        if not all(ch.isalnum() or ch in ('-', '_') for ch in name):
+            raise serializers.ValidationError(
+                'api_key_header_name may only contain letters, digits, '
+                '"-" and "_".')
+        return name
+
+    def validate_auth_username(self, value):
+        return (value or '').strip()
+
+    def validate_endpoint_overrides(self, value):
+        if value in (None, ''):
+            return {}
+        if not isinstance(value, dict):
+            raise serializers.ValidationError(
+                'endpoint_overrides must be an object of '
+                '{endpoint_key: path}.')
+        cleaned = {}
+        for key, path in value.items():
+            if key not in REST_ENDPOINT_KEYS:
+                raise serializers.ValidationError(
+                    f'Unknown endpoint key "{key}". Valid keys: '
+                    f'{list(REST_ENDPOINT_KEYS)}.')
+            if not isinstance(path, str) or not path.strip().startswith('/'):
+                raise serializers.ValidationError(
+                    f'Endpoint "{key}" must be a path starting with "/".')
+            cleaned[key] = path.strip()
+        return cleaned
+
     def validate(self, attrs):
         adapter_type = attrs.get(
             'adapter_type', getattr(self.instance, 'adapter_type', None))
@@ -114,6 +157,17 @@ class SMSConnectionSerializer(serializers.ModelSerializer):
         if base_url and not base_url.startswith(('http://', 'https://')):
             raise serializers.ValidationError(
                 {'base_url': 'Base URL must start with http:// or https://.'})
+
+        # HTTP Basic auth needs a username alongside the stored API key.
+        auth_scheme = attrs.get(
+            'auth_scheme', getattr(self.instance, 'auth_scheme', 'bearer'))
+        auth_username = attrs.get(
+            'auth_username', getattr(self.instance, 'auth_username', ''))
+        if (adapter_type == 'rest' and (auth_scheme or '') == 'basic'
+                and not (auth_username or '').strip()):
+            raise serializers.ValidationError(
+                {'auth_username': 'A username is required when auth_scheme '
+                                  'is "basic".'})
 
         # Name is unique per institution (model constraint) — check here so
         # the client gets a field-level 400 instead of a 500 IntegrityError.
@@ -160,3 +214,20 @@ class SyncLogSerializer(serializers.ModelSerializer):
         fields = ['id', 'student_id', 'course_code', 'sync_status',
                   'attempt_count', 'last_attempt_at', 'response_code',
                   'error_message', 'idempotency_key', 'created_at', 'updated_at']
+
+
+class ConnectorCSVFileSerializer(serializers.Serializer):
+    """Read-only representation of an uploaded connector CSV file."""
+
+    id = serializers.UUIDField(read_only=True)
+    entity = serializers.CharField(read_only=True)
+    original_filename = serializers.CharField(read_only=True)
+    headers = serializers.ListField(child=serializers.CharField(),
+                                    read_only=True)
+    row_count = serializers.IntegerField(read_only=True)
+    uploaded_by_email = serializers.SerializerMethodField()
+    created_at = serializers.DateTimeField(read_only=True)
+
+    def get_uploaded_by_email(self, obj):
+        user = getattr(obj, 'uploaded_by', None)
+        return getattr(user, 'email', '') or ''

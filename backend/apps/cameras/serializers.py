@@ -36,6 +36,7 @@ class CameraSourceSerializer(serializers.ModelSerializer):
             'active_session_id', 'active_session_course',
             'frames_submitted_count', 'frames_error_count', 'consecutive_errors',
             'last_error_message', 'last_error_at',
+            'frames_per_minute', 'agent_version',
             'created_at', 'updated_at',
         ]
         read_only_fields = [
@@ -48,6 +49,7 @@ class CameraSourceSerializer(serializers.ModelSerializer):
             'active_session_id', 'active_session_course', 'classroom_camera_count',
             'frames_submitted_count', 'frames_error_count', 'consecutive_errors',
             'last_error_message', 'last_error_at', 'created_at', 'updated_at',
+            'frames_per_minute', 'agent_version',
         ]
 
     def _health(self, obj):

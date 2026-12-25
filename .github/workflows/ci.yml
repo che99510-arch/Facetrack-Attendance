@@ -1,0 +1,64 @@
+# FaceTrack CI — backend (pytest, SQLite) + frontend (jest) on every push/PR.
+#
+# SQLite-friendly by design: no Docker, no Postgres service, no Redis.
+# Django runs with facetrack.settings.development; Celery executes eager.
+name: CI
+
+on:
+  push:
+  pull_request:
+
+jobs:
+  backend:
+    name: Backend (pytest)
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: backend
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+          cache: pip
+          cache-dependency-path: backend/requirements.txt
+
+      - name: Install dependencies
+        run: |
+          python -m pip install --upgrade pip
+          pip install -r requirements.txt
+
+      - name: Django system check
+        run: python manage.py check
+
+      - name: Migration check
+        run: python manage.py makemigrations --check
+
+      - name: Run backend tests
+        run: python -m pytest tests/ -q -p no:cacheprovider
+
+  frontend:
+    name: Frontend (jest)
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: frontend
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Set up Node
+        uses: actions/setup-node@v4
+        with:
+          node-version: '20'
+          cache: npm
+          cache-dependency-path: frontend/package.json
+
+      # NOTE: package-lock.json is intentionally untouched in this repo
+      # (see docs/deployment.md); install without writing it.
+      - name: Install dependencies
+        run: npm install --no-package-lock --no-audit --no-fund
+
+      - name: Run frontend tests
+        run: CI=true npx react-scripts test --watchAll=false --silent

@@ -142,7 +142,7 @@ Authorization: Bearer <access_token>
 | GET | /admin/unknown-faces/ | All unknown face reports | Admin |
 | GET | /admin/recognition-analytics/ | Recognition performance | Admin |
 | GET | /admin/queue-status/ | Queue monitoring | Admin |
-| GET | /admin/active-classrooms/ | Active classrooms | Admin |
+| GET | /admin-monitor/active-classrooms/ | Active classrooms | Admin |
 
 ---
 

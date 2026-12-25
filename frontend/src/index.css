@@ -95,3 +95,70 @@
     @apply bg-slate-900/60 backdrop-blur-xl border border-slate-800/80;
   }
 }
+
+/* ── Design-concept motion kit (cf- prefix, /w/* routes only) ─────────── */
+@keyframes cf-drift-a {
+  0%, 100% { transform: translate(0, 0) scale(1); }
+  50% { transform: translate(60px, 36px) scale(1.12); }
+}
+@keyframes cf-drift-b {
+  0%, 100% { transform: translate(0, 0) scale(1.08); }
+  50% { transform: translate(-54px, -30px) scale(1); }
+}
+@keyframes cf-float-y {
+  0%, 100% { transform: translateY(-7px); }
+  50% { transform: translateY(7px); }
+}
+@keyframes cf-marquee {
+  0% { transform: translateX(0); }
+  100% { transform: translateX(-50%); }
+}
+@keyframes cf-scan-y {
+  0%, 100% { transform: translateY(0); opacity: 0; }
+  12% { opacity: 1; }
+  50% { transform: translateY(176px); opacity: 1; }
+  88% { opacity: 1; }
+}
+@keyframes cf-grid-pan {
+  0% { background-position: 0 0; }
+  100% { background-position: 0 56px; }
+}
+@keyframes cf-flash-in {
+  0% { opacity: 0; transform: translateY(-6px); background-color: rgba(34, 211, 238, 0.22); }
+  100% { opacity: 1; transform: translateY(0); }
+}
+@keyframes cf-bar-pulse {
+  0%, 100% { transform: scaleY(1); }
+  50% { transform: scaleY(0.88); }
+}
+
+.cf-drift-a { animation: cf-drift-a 19s ease-in-out infinite; }
+.cf-drift-b { animation: cf-drift-b 23s ease-in-out infinite; }
+.cf-float { animation: cf-float-y 6s ease-in-out infinite; }
+.cf-float-late { animation: cf-float-y 7.5s ease-in-out -3s infinite; }
+.cf-marquee { animation: cf-marquee 26s linear infinite; }
+.cf-scan-y { animation: cf-scan-y 3.4s ease-in-out infinite; }
+.cf-flash { animation: cf-flash-in 0.6s ease-out both; }
+.cf-bar { transform-origin: bottom; animation: cf-bar-pulse 2.6s ease-in-out infinite; }
+.cf-text-glow { filter: drop-shadow(0 0 26px rgba(232, 121, 249, 0.35)); }
+
+.cf-grid-floor {
+  background-image:
+    linear-gradient(rgba(34, 211, 238, 0.22) 1.5px, transparent 1.5px),
+    linear-gradient(90deg, rgba(232, 121, 249, 0.22) 1.5px, transparent 1.5px);
+  background-size: 56px 56px;
+  transform: perspective(520px) rotateX(62deg) scale(1.6);
+  transform-origin: top center;
+  animation: cf-grid-pan 1.6s linear infinite;
+}
+.cf-dots-light {
+  background-image: radial-gradient(rgba(14, 165, 233, 0.16) 1.5px, transparent 1.5px);
+  background-size: 26px 26px;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .cf-drift-a, .cf-drift-b, .cf-float, .cf-float-late,
+  .cf-marquee, .cf-scan-y, .cf-flash, .cf-bar, .cf-grid-floor {
+    animation: none;
+  }
+}

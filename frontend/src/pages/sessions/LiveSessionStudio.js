@@ -282,6 +282,41 @@ export default function LiveSessionStudio() {
     }
   };
 
+  const handlePause = async () => {
+    stopFrameCapture();
+    setCameraActive(false);
+    setBusyAction('pause');
+    try {
+      const r = await api.post(`/sessions/${sessionId}/pause/`);
+      const updated = r.data?.data || r.data;
+      setSession(updated);
+      applyClock(null, updated);
+      toast.success('Session paused — recognition halted, resume anytime');
+      loadStudioState({ quiet: true });
+    } catch (err) {
+      toast.error(extractApiErrorSync(err, 'Could not pause session'));
+    } finally {
+      setBusyAction(null);
+    }
+  };
+
+  const handleResume = async () => {
+    setBusyAction('resume');
+    try {
+      const r = await api.post(`/sessions/${sessionId}/resume/`);
+      const updated = r.data?.data || r.data;
+      setSession(updated);
+      applyClock(null, updated);
+      playAlertTone('success');
+      toast.success('Session resumed — recognition restarted');
+      loadStudioState({ quiet: true });
+    } catch (err) {
+      toast.error(extractApiErrorSync(err, 'Could not resume session'));
+    } finally {
+      setBusyAction(null);
+    }
+  };
+
   const handleStop = async () => {
     stopFrameCapture();
     setCameraActive(false);
@@ -467,6 +502,8 @@ export default function LiveSessionStudio() {
         onToggleMute={handleToggleMute}
         onStart={handleStart}
         onExtend={handleExtend}
+        onPause={handlePause}
+        onResume={handleResume}
         onStop={handleStop}
         onStopAndFinalize={handleStopAndFinalize}
         onFinalize={handleFinalize}

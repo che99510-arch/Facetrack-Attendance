@@ -33,6 +33,49 @@ class SystemAuditLog(models.Model):
         return f'{self.action} by {self.user_id} at {self.created_at}'
 
 
+class BackupLog(models.Model):
+    """
+    Immutable record of a verified platform backup run.
+
+    Operators run the database dump + media snapshot (see
+    ``docs/deployment.md`` §Backup Strategy), verify the artifacts, then
+    record the run via ``manage.py record_backup``. The platform health
+    endpoint surfaces the latest run so stale backups are visible
+    instead of silent.
+    """
+
+    class Scope(models.TextChoices):
+        FULL = 'full', 'Full (database + media)'
+        DATABASE = 'database', 'Database only'
+        MEDIA = 'media', 'Media only'
+
+    class Status(models.TextChoices):
+        VERIFIED = 'verified', 'Verified'
+        FAILED = 'failed', 'Failed'
+
+    id = models.UUIDField(primary_key=True, default=uuid.uuid4, editable=False)
+    scope = models.CharField(max_length=16, choices=Scope.choices,
+                             default=Scope.FULL)
+    status = models.CharField(max_length=16, choices=Status.choices,
+                              default=Status.VERIFIED)
+    # Operator-supplied artifact locator (path/URI) — never a secret.
+    location = models.CharField(max_length=500, blank=True, default='')
+    size_bytes = models.BigIntegerField(null=True, blank=True)
+    checksum_sha256 = models.CharField(max_length=64, blank=True, default='')
+    note = models.CharField(max_length=500, blank=True, default='')
+    recorded_by = models.ForeignKey(User, on_delete=models.SET_NULL,
+                                    null=True, blank=True,
+                                    related_name='recorded_backups')
+    created_at = models.DateTimeField(auto_now_add=True)
+
+    class Meta:
+        db_table = 'backup_logs'
+        ordering = ['-created_at']
+
+    def __str__(self):
+        return f'{self.scope} backup {self.status} at {self.created_at}'
+
+
 class AttendanceOverride(models.Model):
     """
     Auditable record of every manual attendance correction (spec §12).

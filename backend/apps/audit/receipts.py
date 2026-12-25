@@ -53,22 +53,39 @@ def _load_or_derive_ed25519_private_key() -> Ed25519PrivateKey:
     """
     Load configured Ed25519 private key (PEM or raw base64 32-byte seed) if set,
     otherwise deterministically derive a 32-byte Ed25519 seed from SECRET_KEY
-    using domain-separated SHA-256.
+    using domain-separated SHA-256 (local development / test fallback only).
+
+    Supports both literal and ``\\n``-escaped PEM strings (for Render env vars).
+    If ``FACETRACK_RECEIPT_ED25519_PRIVATE_KEY_PEM`` is explicitly set but malformed,
+    raises ``ValueError`` without leaking key material.
     """
     configured = getattr(settings, 'FACETRACK_RECEIPT_ED25519_PRIVATE_KEY_PEM', '')
-    if configured:
+    if configured and str(configured).strip():
         raw_cfg = str(configured).strip()
         if 'BEGIN' in raw_cfg:
-            key = serialization.load_pem_private_key(raw_cfg.encode('utf-8'), password=None)
-            if isinstance(key, Ed25519PrivateKey):
-                return key
-        else:
+            pem_text = raw_cfg.replace('\\n', '\n')
             try:
-                seed = base64.b64decode(raw_cfg)
-                if len(seed) >= 32:
-                    return Ed25519PrivateKey.from_private_bytes(seed[:32])
-            except Exception:
-                pass
+                key = serialization.load_pem_private_key(pem_text.encode('utf-8'), password=None)
+            except Exception as exc:
+                raise ValueError(
+                    'Configured FACETRACK_RECEIPT_ED25519_PRIVATE_KEY_PEM is not a valid unencrypted PEM private key.'
+                ) from exc
+            if not isinstance(key, Ed25519PrivateKey):
+                raise ValueError(
+                    'Configured FACETRACK_RECEIPT_ED25519_PRIVATE_KEY_PEM must be an Ed25519 private key.'
+                )
+            return key
+        try:
+            seed = base64.b64decode(raw_cfg, validate=True)
+        except Exception as exc:
+            raise ValueError(
+                'Configured FACETRACK_RECEIPT_ED25519_PRIVATE_KEY_PEM is neither PEM nor valid base64.'
+            ) from exc
+        if len(seed) < 32:
+            raise ValueError(
+                'Configured FACETRACK_RECEIPT_ED25519_PRIVATE_KEY_PEM decoded seed must be at least 32 bytes.'
+            )
+        return Ed25519PrivateKey.from_private_bytes(seed[:32])
 
     secret = str(getattr(settings, 'SECRET_KEY', 'facetrack-receipt-secret'))
     seed = hashlib.sha256(f'facetrack:ed25519:session-receipt:v1:{secret}'.encode('utf-8')).digest()

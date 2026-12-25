@@ -465,6 +465,17 @@ class CameraHeartbeatView(APIView):
             return Response({'detail': 'Invalid camera credentials.'},
                             status=status.HTTP_403_FORBIDDEN)
 
+        # Edge-agent telemetry (frames/min throughput + agent version)
+        try:
+            fpm = int(request.data.get('frames_per_minute', 0) or 0)
+        except (TypeError, ValueError):
+            fpm = 0
+        agent_version = str(request.data.get('agent_version', '') or '').strip()[:32]
+        camera.frames_per_minute = max(0, min(fpm, 3600))
+        if agent_version:
+            camera.agent_version = agent_version
+        camera.save(update_fields=['frames_per_minute', 'agent_version', 'updated_at'])
+
         key_mode = getattr(camera, '_authenticated_key_mode', 'primary')
         derived = camera.derive_health_state()
         return Response({

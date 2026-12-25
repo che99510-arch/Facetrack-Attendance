@@ -490,3 +490,49 @@ class RecognitionAnalyticsView(APIView):
             'recognition_rate': round((high_conf / total * 100) if total else 0, 1),
             'avg_processing_ms': round(avg_processing, 1),
         })
+
+
+class ActiveClassroomsView(APIView):
+    """
+    GET /api/v1/admin-monitor/active-classrooms/ — classrooms with a live
+    session right now (active or paused), with the live session attached.
+    Institution-scoped; department-scoped for department_admin.
+    """
+    permission_classes = [IsAdminOrLecturer]
+
+    def get(self, request):
+        from apps.sessions.models import AttendanceSession, Classroom
+
+        institution = resolve_institution(request)
+        if not institution:
+            return Response({'detail': 'Institution required.'},
+                            status=status.HTTP_400_BAD_REQUEST)
+
+        live = AttendanceSession.objects.filter(
+            institution=institution,
+            status__in=(AttendanceSession.Status.ACTIVE,
+                        AttendanceSession.Status.PAUSED),
+            classroom__isnull=False,
+        ).select_related('classroom', 'course', 'lecturer')
+        dept_id = get_user_department(request.user)
+        if dept_id:
+            live = live.filter(course__department_id=dept_id)
+
+        results = []
+        for session in live.order_by('classroom__code'):
+            room = session.classroom
+            results.append({
+                'classroom_id': str(room.id),
+                'classroom_code': room.code,
+                'classroom_name': room.name,
+                'building': room.building,
+                'session_id': str(session.id),
+                'session_status': session.status,
+                'course_code': session.course.course_code,
+                'course_title': session.course.course_title,
+                'lecturer_name': session.lecturer.full_name
+                if session.lecturer_id else '',
+                'started_at': (session.start_time.isoformat()
+                               if session.start_time else None),
+            })
+        return Response({'count': len(results), 'results': results})

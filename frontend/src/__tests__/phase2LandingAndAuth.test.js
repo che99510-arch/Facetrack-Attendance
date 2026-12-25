@@ -58,26 +58,13 @@ beforeEach(() => {
   jest.restoreAllMocks();
 });
 
-describe('Phase 2 — Landing Page Alignment (15-file structure, CTAs, Hardware & Readiness)', () => {
-  test('preserves exact 15-file landing structure', () => {
+describe('Phase 2 — Landing Page Alignment (Aurora structure, CTAs, Hardware & Readiness)', () => {
+  test('preserves exact Aurora landing structure', () => {
     const landingDir = path.resolve(__dirname, '../pages/public/landing');
     const jsFiles = fs.readdirSync(landingDir).filter(f => f.endsWith('.js')).sort();
     expect(jsFiles).toEqual([
-      'About.js',
-      'Analytics.js',
-      'Features.js',
-      'FinalCTA.js',
-      'Footer.js',
-      'Hero.js',
-      'HowItWorks.js',
-      'Integrations.js',
-      'LandingNav.js',
       'LandingPage.js',
-      'LandingPrimitives.js',
-      'Policies.js',
-      'Security.js',
-      'Technology.js',
-      'landingData.js',
+      'landingKit.js',
     ]);
   });
 

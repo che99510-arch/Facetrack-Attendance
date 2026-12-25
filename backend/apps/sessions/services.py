@@ -214,6 +214,34 @@ class SessionService:
         return session
 
     @staticmethod
+    def pause_session(session):
+        """Pause an active session (recognition halts; session can resume)."""
+        from apps.sessions.models import AttendanceSession
+
+        if session.status != AttendanceSession.Status.ACTIVE:
+            raise ValueError(f'Cannot pause session in status: {session.status}')
+        session.status = AttendanceSession.Status.PAUSED
+        session.save()
+
+        SessionService._broadcast_status_change(session, 'session_paused')
+        logger.info(f'Session paused: {session.id}')
+        return session
+
+    @staticmethod
+    def resume_session(session):
+        """Resume a paused session back to active recognition."""
+        from apps.sessions.models import AttendanceSession
+
+        if session.status != AttendanceSession.Status.PAUSED:
+            raise ValueError(f'Cannot resume session in status: {session.status}')
+        session.status = AttendanceSession.Status.ACTIVE
+        session.save()
+
+        SessionService._broadcast_status_change(session, 'session_resumed')
+        logger.info(f'Session resumed: {session.id}')
+        return session
+
+    @staticmethod
     def extend_session(session, new_end):
         """Extend a session's end time (spec §11: session extensions)."""
         from django.utils import timezone as tz

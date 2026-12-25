@@ -23,6 +23,8 @@ class UserSerializer(serializers.ModelSerializer):
     permissions = serializers.SerializerMethodField()
     institution_status = serializers.SerializerMethodField()
     institution_name = serializers.SerializerMethodField()
+    department_id = serializers.SerializerMethodField()
+    department_name = serializers.SerializerMethodField()
     mfa_required = serializers.SerializerMethodField()
     mfa_setup_required = serializers.SerializerMethodField()
 
@@ -30,16 +32,37 @@ class UserSerializer(serializers.ModelSerializer):
         model = User
         fields = ['id', 'email', 'username', 'first_name', 'last_name',
                   'full_name', 'role', 'institution', 'institution_status',
-                  'institution_name', 'is_active', 'is_verified',
+                  'institution_name', 'department_id', 'department_name',
+                  'is_active', 'is_verified',
                   'mfa_enabled', 'mfa_required', 'mfa_setup_required',
                   'permissions', 'created_at']
         read_only_fields = [
             'id', 'created_at', 'institution_status', 'institution_name',
+            'department_id', 'department_name',
             'mfa_required', 'mfa_setup_required',
         ]
 
     def get_permissions(self, obj):
         return obj.permission_map()
+
+    def _membership_department(self, obj):
+        if getattr(obj, 'role', None) != 'department_admin':
+            return None
+        if not getattr(obj, 'institution_id', None):
+            return None
+        from apps.institutions.models import InstitutionMembership
+        membership = InstitutionMembership.objects.filter(
+            user=obj, institution_id=obj.institution_id).select_related(
+            'department').first()
+        return membership.department if membership else None
+
+    def get_department_id(self, obj):
+        dept = self._membership_department(obj)
+        return str(dept.id) if dept else None
+
+    def get_department_name(self, obj):
+        dept = self._membership_department(obj)
+        return dept.name if dept else None
 
     def get_institution_status(self, obj):
         return obj.institution.status if obj.institution_id else None

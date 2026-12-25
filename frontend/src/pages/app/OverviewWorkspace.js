@@ -1,12 +1,15 @@
 import React, { useEffect, useState, useCallback } from 'react';
 import { Link, useNavigate, useParams } from 'react-router-dom';
-import { useSelector } from 'react-redux';
+import { useDispatch, useSelector } from 'react-redux';
 import toast from 'react-hot-toast';
 import {
   VideoCameraIcon, UserGroupIcon, ExclamationTriangleIcon,
   ArrowPathIcon, CpuChipIcon, CheckCircleIcon, ArrowRightIcon,
   ShieldCheckIcon, ChartBarIcon, ArrowDownTrayIcon,
 } from '@heroicons/react/24/outline';
+import {
+  ResponsiveContainer, BarChart, Bar, XAxis, YAxis, Tooltip, CartesianGrid,
+} from 'recharts';
 import api, { downloadFile, extractApiError, extractApiErrorSync } from '../../services/api';
 import { setInstitutionApplication } from '../../store/slices/authSlice';
 import StatCard from '../../components/common/StatCard';
@@ -111,6 +114,15 @@ export default function OverviewWorkspace() {
       />
 
       <WorkspaceTabs tabs={tabs} active={tab} onChange={changeTab} />
+
+      {user?.role === 'department_admin' && (
+        <div className="rounded-lg border border-sky-800 bg-sky-900/20 px-4 py-2.5 text-sm text-sky-200"
+          data-testid="dept-scope-banner">
+          Viewing <strong>{user.department_name || 'your department'}</strong>
+          {' '}— all stats, sessions, and reports on this page are scoped to
+          your department.
+        </div>
+      )}
 
       {tab === 'overview' && (isAdminView ? <AdminOverview /> : <LecturerOverview />)}
       {tab === 'reports' && canViewReports && <ReportsTab />}
@@ -380,6 +392,7 @@ function LecturerOverview() {
 
 function ReportsTab() {
   const [analytics, setAnalytics] = useState(null);
+  const [trend, setTrend] = useState([]);
   const [courses, setCourses] = useState([]);
   const [selectedCourse, setSelectedCourse] = useState('');
   const [courseReport, setCourseReport] = useState(null);
@@ -393,6 +406,13 @@ function ReportsTab() {
       .then(r => { setAnalytics(r.data.data); setError(null); })
       .catch(err => setError(extractApiErrorSync(err, 'Failed to load analytics')))
       .finally(() => setLoadingAnalytics(false));
+
+    api.get('/reporting/trends/weekly/', { params: { weeks: 8 } })
+      .then(r => {
+        const payload = r.data?.data ?? r.data;
+        setTrend(payload?.trend || []);
+      })
+      .catch(() => {});
 
     api.get('/courses/', { params: { page_size: 100 } })
       .then(r => {
@@ -454,6 +474,31 @@ function ReportsTab() {
             </div>
           ))}
         </div>
+      )}
+
+      {trend.length > 0 && (
+        <WorkspaceSection>
+          <div className="flex items-center gap-4 mb-4">
+            <ChartBarIcon className="w-5 h-5 text-primary-400" />
+            <h3 className="font-semibold text-white flex-1">Weekly Attendance Trend</h3>
+          </div>
+          <div className="h-64">
+            <ResponsiveContainer width="100%" height="100%">
+              <BarChart data={trend} margin={{ top: 8, right: 8, left: 0, bottom: 0 }}>
+                <CartesianGrid strokeDasharray="3 3" stroke="#1e293b" />
+                <XAxis dataKey="week_label" tick={{ fill: '#94a3b8', fontSize: 12 }} />
+                <YAxis tick={{ fill: '#94a3b8', fontSize: 12 }} domain={[0, 100]}
+                  tickFormatter={v => `${v}%`} />
+                <Tooltip
+                  contentStyle={{ backgroundColor: '#0f172a', border: '1px solid #1e293b' }}
+                  labelStyle={{ color: '#e2e8f0' }}
+                  formatter={(value, name) => name === 'attendance_pct' ? [`${value}%`, 'Attendance'] : [value, name]}
+                />
+                <Bar dataKey="attendance_pct" name="attendance_pct" fill="#38bdf8" radius={[4, 4, 0, 0]} />
+              </BarChart>
+            </ResponsiveContainer>
+          </div>
+        </WorkspaceSection>
       )}
 
       <WorkspaceSection>

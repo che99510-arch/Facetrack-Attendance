@@ -12,6 +12,7 @@ reason), per-record sync logs with filters, and connection-scoped sync runs.
 from django.db.models import Q
 from django.utils import timezone
 from rest_framework import generics, status
+from rest_framework.permissions import AllowAny
 from rest_framework.response import Response
 from rest_framework.views import APIView
 
@@ -22,6 +23,7 @@ from facetrack.tenancy import (
 from .models import SMSConnection, SynchronizationLog, SyncRun
 from .serializers import (
     SMSConnectionSerializer, SyncLogSerializer, SyncRunSerializer,
+    ConnectorCSVFileSerializer,
 )
 from .adapter import get_adapter_for_connection
 
@@ -219,6 +221,97 @@ class SMSConnectionRotateKeyView(APIView):
             'message': 'Credential rotated. Store the new value securely — it '
                        'will not be shown again.',
         })
+
+
+class SMSInboundWebhookView(APIView):
+    """
+    POST /api/v1/integration/connections/<pk>/inbound-webhook/
+
+    Receives real-time events from the school's system. Authenticated ONLY by
+    HMAC-SHA256 signature (see apps.integration.webhooks) — no JWT required.
+
+    Headers:
+      X-FaceTrack-Timestamp: <unix seconds>
+      X-FaceTrack-Signature: sha256=<hex hmac of "<timestamp>.<raw_body>">
+    Body: {"event": "student.upserted", "data": {...}}
+    """
+    permission_classes = [AllowAny]
+    authentication_classes = []
+
+    def post(self, request, pk):
+        from apps.audit.services import AuditService
+        from .dead_letter import record_dead_letter_webhook
+        from .webhooks import (
+            SIGNATURE_HEADER, SUPPORTED_EVENTS, TIMESTAMP_HEADER,
+            apply_inbound_event, verify_webhook_signature,
+        )
+
+        connection = SMSConnection.objects.filter(
+            pk=pk, is_active=True).select_related('institution').first()
+        if not connection or connection.adapter_type != 'rest':
+            return Response({'detail': 'Connection not found.'},
+                            status=status.HTTP_404_NOT_FOUND)
+
+        secret = connection.get_webhook_secret()
+        error = verify_webhook_signature(
+            secret,
+            request.headers.get(TIMESTAMP_HEADER, ''),
+            request.headers.get(SIGNATURE_HEADER, ''),
+            request.body,
+        )
+        if error:
+            code = (status.HTTP_409_CONFLICT
+                    if 'not configured' in error
+                    else status.HTTP_401_UNAUTHORIZED)
+            return Response({'detail': error}, status=code)
+
+        body = request.data if isinstance(request.data, dict) else {}
+        event = body.get('event', '')
+        data = body.get('data') or {}
+
+        try:
+            handled, result = apply_inbound_event(
+                connection.institution, event, data,
+                connection.field_mapping or {})
+        except ValueError as exc:
+            record_dead_letter_webhook(
+                institution=connection.institution,
+                source_type='webhook',
+                endpoint=f'inbound-webhook:{connection.id}',
+                event_type=str(event),
+                payload={'event': event, 'data': data},
+                error_message=str(exc),
+                connection=connection,
+            )
+            return Response({'detail': str(exc)},
+                            status=status.HTTP_400_BAD_REQUEST)
+        except Exception as exc:
+            record_dead_letter_webhook(
+                institution=connection.institution,
+                source_type='webhook',
+                endpoint=f'inbound-webhook:{connection.id}',
+                event_type=str(event),
+                payload={'event': event, 'data': data},
+                error_message=f'{type(exc).__name__}: {exc}',
+                connection=connection,
+            )
+            return Response({'detail': 'Webhook processing failed.'},
+                            status=status.HTTP_500_INTERNAL_SERVER_ERROR)
+
+        if not handled:
+            AuditService.log(
+                user=None, action='SMS_INBOUND_WEBHOOK_IGNORED',
+                resource_type='sms_connection', resource_id=str(connection.id),
+                request=request, extra_data={'event': event})
+            return Response({'status': 'ignored', 'event': event,
+                             'supported_events': list(SUPPORTED_EVENTS)})
+
+        AuditService.log(
+            user=None, action='SMS_INBOUND_WEBHOOK_APPLIED',
+            resource_type='sms_connection', resource_id=str(connection.id),
+            request=request,
+            extra_data={'event': event, 'result': result})
+        return Response({'status': 'applied', 'event': event, 'result': result})
 
 
 class RunFullSyncView(APIView):
@@ -478,6 +571,138 @@ class PushAttendanceView(APIView):
                          'message': f'{queued} records queued for sync.'})
 
 
+class ConnectorCSVFileListUploadView(APIView):
+    """
+    GET/POST /api/v1/integration/connections/<pk>/csv-files/
+
+    Manages the roster CSV uploads backing a ``csv``-type connection.
+    POST is multipart: {entity: students|courses|..., file: <students.csv>}.
+    Files are capped at 10 MB / 20,000 rows and headers are validated.
+    """
+    permission_classes = [_CAN_MANAGE_INTEGRATIONS]
+
+    MAX_BYTES = 10 * 1024 * 1024
+    MAX_ROWS = 20000
+
+    def _connection(self, request, pk):
+        return get_institution_queryset(
+            request.user, SMSConnection).filter(pk=pk).first()
+
+    def get(self, request, pk):
+        from .models import ConnectorCSVFile
+        connection = self._connection(request, pk)
+        if not connection:
+            return Response({'detail': 'Connection not found.'},
+                            status=status.HTTP_404_NOT_FOUND)
+        files = ConnectorCSVFile.objects.filter(
+            connection=connection).select_related('uploaded_by')
+        return Response({
+            'count': files.count(),
+            'results': ConnectorCSVFileSerializer(files, many=True).data,
+        })
+
+    def post(self, request, pk):
+        import csv as csv_module
+        from .models import ConnectorCSVFile
+
+        connection = self._connection(request, pk)
+        if not connection:
+            return Response({'detail': 'Connection not found.'},
+                            status=status.HTTP_404_NOT_FOUND)
+        if connection.adapter_type != 'csv':
+            return Response(
+                {'detail': 'CSV upload is only available for csv-type connections.'},
+                status=status.HTTP_400_BAD_REQUEST)
+
+        entity = str(request.data.get('entity', '') or '').strip()
+        valid_entities = [c for c, _ in ConnectorCSVFile.Entity.choices]
+        if entity not in valid_entities:
+            return Response(
+                {'detail': f'entity must be one of {valid_entities}.'},
+                status=status.HTTP_400_BAD_REQUEST)
+
+        upload = request.FILES.get('file')
+        if upload is None:
+            return Response({'detail': 'A CSV file is required.'},
+                            status=status.HTTP_400_BAD_REQUEST)
+        filename = (getattr(upload, 'name', '') or '').strip()
+        if not filename.lower().endswith('.csv'):
+            return Response({'detail': 'Only .csv files are accepted.'},
+                            status=status.HTTP_400_BAD_REQUEST)
+        if upload.size > self.MAX_BYTES:
+            return Response(
+                {'detail': 'File exceeds the 10 MB limit.'},
+                status=status.HTTP_400_BAD_REQUEST)
+        try:
+            raw = upload.read().decode('utf-8-sig')
+        except (UnicodeDecodeError, ValueError):
+            return Response(
+                {'detail': 'File must be UTF-8 encoded CSV.'},
+                status=status.HTTP_400_BAD_REQUEST)
+        reader = csv_module.DictReader(raw.splitlines())
+        headers = [(h or '').strip() for h in (reader.fieldnames or [])]
+        headers = [h for h in headers if h]
+        if not headers:
+            return Response({'detail': 'CSV must contain a header row.'},
+                            status=status.HTTP_400_BAD_REQUEST)
+        row_count = 0
+        for row in reader:
+            if row and any((v or '').strip() for v in row.values()):
+                row_count += 1
+                if row_count > self.MAX_ROWS:
+                    return Response(
+                        {'detail': 'CSV exceeds the 20,000 row limit.'},
+                        status=status.HTTP_400_BAD_REQUEST)
+
+        upload.seek(0)
+        csv_file = ConnectorCSVFile.objects.create(
+            connection=connection,
+            entity=entity,
+            file=upload,
+            original_filename=filename[:255],
+            headers=headers,
+            row_count=row_count,
+            uploaded_by=request.user,
+        )
+        from apps.audit.services import AuditService
+        AuditService.log(
+            user=request.user, action='SMS_CSV_UPLOADED',
+            resource_type='sms_connection', resource_id=str(connection.id),
+            request=request,
+            extra_data={'entity': entity, 'row_count': row_count,
+                        'filename': filename[:255]})
+        return Response(ConnectorCSVFileSerializer(csv_file).data,
+                        status=status.HTTP_201_CREATED)
+
+
+class ConnectorCSVFileDetailView(APIView):
+    """DELETE /api/v1/integration/connections/<pk>/csv-files/<file_id>/."""
+
+    permission_classes = [_CAN_MANAGE_INTEGRATIONS]
+
+    def delete(self, request, pk, file_id):
+        from .models import ConnectorCSVFile
+        connection = get_institution_queryset(
+            request.user, SMSConnection).filter(pk=pk).first()
+        if not connection:
+            return Response({'detail': 'Connection not found.'},
+                            status=status.HTTP_404_NOT_FOUND)
+        csv_file = ConnectorCSVFile.objects.filter(
+            connection=connection, pk=file_id).first()
+        if not csv_file:
+            return Response({'detail': 'CSV file not found.'},
+                            status=status.HTTP_404_NOT_FOUND)
+        entity = csv_file.entity
+        csv_file.file.delete(save=False)
+        csv_file.delete()
+        from apps.audit.services import AuditService
+        AuditService.log(
+            user=request.user, action='SMS_CSV_DELETED',
+            resource_type='sms_connection', resource_id=str(connection.id),
+            request=request, extra_data={'entity': entity})
+        return Response(status=status.HTTP_204_NO_CONTENT)
+
+
 # ── Legacy views (kept for existing frontend) ───────────────────────────────
 
 class IntegrationHealthView(APIView):
@@ -508,5 +733,15 @@ class SyncCoursesView(APIView):
     def post(self, request):
         from .tasks import sync_courses_from_school
         task = sync_courses_from_school.delay()
+        return Response({'task_id': task.id, 'status': 'queued'},
+                        status=status.HTTP_202_ACCEPTED)
+
+
+class SyncTimetablesView(APIView):
+    permission_classes = [_CAN_MANAGE_INTEGRATIONS]
+
+    def post(self, request):
+        from .tasks import sync_timetables_from_school
+        task = sync_timetables_from_school.delay()
         return Response({'task_id': task.id, 'status': 'queued'},
                         status=status.HTTP_202_ACCEPTED)

@@ -164,6 +164,14 @@ export default function PlatformHealthAndWebhooksPanel() {
           { key: 'database', label: 'Database', value: services.database?.engine || services.database?.vendor || '—', status: services.database?.status },
           { key: 'cache', label: 'Cache', value: services.cache?.backend || '—', status: services.cache?.status },
           { key: 'celery', label: 'Worker Queue', value: `${services.celery?.active_workers ?? 0} workers`, status: services.celery?.status },
+          {
+            key: 'backups',
+            label: 'Backups',
+            value: services.backups?.recorded_at
+              ? `${services.backups.scope} · ${services.backups.age_hours}h ago`
+              : 'none recorded',
+            status: services.backups?.status,
+          },
         ].map(s => (
           <div key={s.key} className="card flex items-center justify-between">
             <div>

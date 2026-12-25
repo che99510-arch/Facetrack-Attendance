@@ -1,6 +1,6 @@
 import React, { useState } from 'react';
 import {
-  PlayIcon, StopIcon, ClockIcon, SpeakerWaveIcon, SpeakerXMarkIcon,
+  PlayIcon, PauseIcon, StopIcon, ClockIcon, SpeakerWaveIcon, SpeakerXMarkIcon,
   CheckCircleIcon, ShieldCheckIcon,
 } from '@heroicons/react/24/outline';
 import { playAlertTone, setAlertMuted, unlockAlertAudio } from '../../utils/alertAudio';
@@ -22,6 +22,8 @@ export default function SessionTimerBar({
   onToggleMute,
   onStart,
   onExtend,
+  onPause,
+  onResume,
   onStop,
   onStopAndFinalize,
   onFinalize,
@@ -34,6 +36,7 @@ export default function SessionTimerBar({
 
   const status = session.status;
   const isActive = status === 'active';
+  const isPaused = status === 'paused';
   const isClosed = status === 'closed';
   const isFinalized = status === 'finalized';
   const canExtend = canStart && (isActive || status === 'scheduled' || status === 'paused');
@@ -163,6 +166,16 @@ export default function SessionTimerBar({
             <>
               <button
                 type="button"
+                onClick={onPause}
+                disabled={!!busyAction}
+                className="btn-secondary text-sm flex items-center gap-1.5 disabled:opacity-50"
+                data-testid="pause-session-btn"
+              >
+                <PauseIcon className="w-4 h-4" />
+                {busyAction === 'pause' ? 'Pausing...' : 'Pause'}
+              </button>
+              <button
+                type="button"
                 onClick={onStop}
                 disabled={!!busyAction}
                 className="btn-danger text-sm flex items-center gap-1.5 disabled:opacity-50"
@@ -180,6 +193,25 @@ export default function SessionTimerBar({
               >
                 <CheckCircleIcon className="w-4 h-4" />
                 {busyAction === 'stop_finalize' ? 'Stopping & Finalizing...' : 'Stop & Finalize'}
+              </button>
+            </>
+          )}
+
+          {canStart && isPaused && (
+            <>
+              <span className="inline-flex items-center gap-1.5 text-xs text-amber-400 mr-1">
+                <PauseIcon className="w-4 h-4" />
+                Session paused — recognition halted.
+              </span>
+              <button
+                type="button"
+                onClick={onResume}
+                disabled={!!busyAction}
+                className="btn-primary text-sm flex items-center gap-1.5 disabled:opacity-50"
+                data-testid="resume-session-btn"
+              >
+                <PlayIcon className="w-4 h-4" />
+                {busyAction === 'resume' ? 'Resuming...' : 'Resume Session'}
               </button>
             </>
           )}

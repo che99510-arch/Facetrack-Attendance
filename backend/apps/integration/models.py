@@ -39,6 +39,23 @@ class SMSConnection(models.Model):
                                                    db_column='webhook_secret_encrypted')
     api_key_rotated_at = models.DateTimeField(null=True, blank=True)
     webhook_secret_rotated_at = models.DateTimeField(null=True, blank=True)
+    # Production REST connector options (real school systems):
+    # - auth_scheme: how the stored API key is presented to the school API
+    # - api_key_header_name: header used when auth_scheme == 'api_key'
+    # - auth_username: username used when auth_scheme == 'basic'
+    # - endpoint_overrides: {endpoint_key: path} for non-standard school APIs
+    # - verify_tls: disable ONLY for on-prem school servers with self-signed certs
+    class AuthScheme(models.TextChoices):
+        BEARER = 'bearer', 'Bearer Token'
+        API_KEY = 'api_key', 'API Key Header'
+        BASIC = 'basic', 'HTTP Basic'
+
+    auth_scheme = models.CharField(max_length=20, choices=AuthScheme.choices,
+                                   default=AuthScheme.BEARER)
+    api_key_header_name = models.CharField(max_length=60, default='X-API-Key')
+    auth_username = models.CharField(max_length=150, blank=True, default='')
+    endpoint_overrides = models.JSONField(default=dict, blank=True)
+    verify_tls = models.BooleanField(default=True)
     # Stage 6: per-connector field mapping {source_field: target_field} used
     # to normalise records pulled from an external SMS into FaceTrack fields.
     field_mapping = models.JSONField(default=dict, blank=True)
@@ -240,3 +257,46 @@ class DeadLetterWebhook(models.Model):
 
     def __str__(self):
         return f'DeadLetter {self.id} ({self.institution_id} / {self.status})'
+
+
+def connector_csv_upload_path(instance, filename):
+    return f'sms_csv/{instance.connection_id}/{instance.entity}/{filename}'
+
+
+class ConnectorCSVFile(models.Model):
+    """
+    Uploaded roster CSV backing a ``csv``-type SMSConnection.
+
+    Schools without a REST API export flat files from their SIS
+    (students, courses, registrations, …) and upload them here; the
+    CSVFileAdapter reads the latest file per entity during sync.
+    """
+
+    class Entity(models.TextChoices):
+        STUDENTS = 'students', 'Students'
+        COURSES = 'courses', 'Courses'
+        TIMETABLES = 'timetables', 'Timetables'
+        REGISTRATIONS = 'registrations', 'Registrations'
+        CLASSROOMS = 'classrooms', 'Classrooms'
+        SECTION_SLOTS = 'section_slots', 'Section Slots'
+        ORG_NODES = 'org_nodes', 'Org Nodes'
+
+    id = models.UUIDField(primary_key=True, default=uuid.uuid4, editable=False)
+    connection = models.ForeignKey(
+        SMSConnection, on_delete=models.CASCADE, related_name='csv_files')
+    entity = models.CharField(max_length=20, choices=Entity.choices)
+    file = models.FileField(upload_to=connector_csv_upload_path, max_length=500)
+    original_filename = models.CharField(max_length=255, blank=True, default='')
+    headers = models.JSONField(default=list, blank=True)
+    row_count = models.PositiveIntegerField(default=0)
+    uploaded_by = models.ForeignKey(
+        'users.User', on_delete=models.SET_NULL, null=True, blank=True,
+        related_name='uploaded_connector_csvs')
+    created_at = models.DateTimeField(auto_now_add=True)
+
+    class Meta:
+        db_table = 'connector_csv_files'
+        ordering = ['-created_at']
+
+    def __str__(self):
+        return f'{self.entity} CSV for {self.connection_id} ({self.row_count} rows)'

@@ -2,30 +2,32 @@ import React from 'react';
 import { Link } from 'react-router-dom';
 
 /**
- * FaceTrack brand mark.
+ * FaceTrack brand mark — "Constellation Face".
  *
  * One source of truth for the logo used by the landing page, policy pages,
- * the sidebar and the auth layout. The glyph is the FaceTrack eye/scan mark
- * (an aperture-style eye with a focus point); the wordmark pairs "Face" in
- * white with "Track" in the brand accent.
+ * the sidebar and the auth layout. The glyph abstracts face recognition:
+ * five facial landmark dots joined by arcs inside a scan tile. The wordmark
+ * pairs "Face" in white with "Track" in the brand accent.
  */
 export function LogoMark({ className = 'w-8 h-8' }) {
   return (
-    <svg viewBox="0 0 32 32" fill="none" className={className} aria-hidden="true">
-      <rect width="32" height="32" rx="9" fill="url(#ft-mark-bg)" />
-      <path
-        d="M6.2 16c2.1-3.9 5.7-6.2 9.8-6.2s7.7 2.3 9.8 6.2c-2.1 3.9-5.7 6.2-9.8 6.2S8.3 19.9 6.2 16z"
-        stroke="#fff" strokeWidth="1.7" strokeLinejoin="round" opacity="0.95"
-      />
-      <circle cx="16" cy="16" r="3.1" fill="#fff" />
-      <circle cx="16" cy="16" r="1.3" fill="#0b1220" />
-      <path d="M16 5.2v2.1M16 24.7v2.1M5.2 16h2.1M24.7 16h2.1"
-        stroke="#7dd3fc" strokeWidth="1.5" strokeLinecap="round" />
+    <svg viewBox="0 0 40 40" fill="none" className={className} aria-hidden="true">
+      <rect width="40" height="40" rx="12" fill="url(#ft-mark-bg)" />
+      <rect x="1" y="1" width="38" height="38" rx="11" stroke="#fff" strokeOpacity="0.25" />
+      <circle cx="20" cy="20" r="10.5" stroke="#fff" strokeWidth="1.6" opacity="0.9" />
+      <path d="M11 15.5c2.5-3.4 5.5-5 9-5s6.5 1.6 9 5" stroke="#bae6fd" strokeWidth="1.2" opacity="0.7" />
+      <path d="M11 24.5c2.5 3.4 5.5 5 9 5s6.5-1.6 9-5" stroke="#bae6fd" strokeWidth="1.2" opacity="0.7" />
+      <circle cx="16" cy="17.5" r="1.7" fill="#fff" />
+      <circle cx="24" cy="17.5" r="1.7" fill="#fff" />
+      <circle cx="20" cy="21.5" r="1.4" fill="#bae6fd" />
+      <path d="M16.5 25.5c1-1 2.2-1.5 3.5-1.5s2.5 0.5 3.5 1.5" stroke="#fff" strokeWidth="1.5" strokeLinecap="round" />
+      <path d="M8 8.5h5M8 8.5v5M32 31.5h-5M32 31.5v-5" stroke="#7dd3fc" strokeWidth="1.8" strokeLinecap="round" />
       <defs>
-        <linearGradient id="ft-mark-bg" x1="0" y1="0" x2="32" y2="32"
+        <linearGradient id="ft-mark-bg" x1="0" y1="0" x2="40" y2="40"
           gradientUnits="userSpaceOnUse">
-          <stop stopColor="#2563eb" />
-          <stop offset="1" stopColor="#0ea5e9" />
+          <stop stopColor="#4f46e5" />
+          <stop offset="0.55" stopColor="#2563eb" />
+          <stop offset="1" stopColor="#0891b2" />
         </linearGradient>
       </defs>
     </svg>

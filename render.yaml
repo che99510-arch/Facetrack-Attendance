@@ -1,0 +1,117 @@
+# FaceTrack — Render Blueprint (free-tier-first).
+#
+# Deploys:  Django API (daphne serves HTTP + WebSockets on one $PORT),
+#           PostgreSQL (DATABASE_URL auto-injected),
+#           React static site.
+#
+# Free-tier architecture notes (see docs/deployment.md §Render Blueprint):
+# - No Redis/worker on free: without REDIS_URL the app runs Celery eager
+#   (tasks execute inline). Do NOT attach Redis without also adding a paid
+#   worker — queued tasks would pile up with nothing consuming them.
+# - Free web services sleep after inactivity; media uploads are ephemeral
+#   (no persistent disk on free). Free PostgreSQL has an expiry window —
+#   verify current limits in the Render dashboard and upgrade for real data.
+# - SMTP ports are blocked on free: email goes through the ESP HTTP backend
+#   (Resend/Brevo) — FACETRACK_EMAIL_API_KEY is required before deploy.
+#
+# First-deploy checklist (all Dashboard → service → Environment):
+#   1. facetrack-api: set BIOMETRIC_ENCRYPTION_KEY to a Fernet key:
+#        python -c "from cryptography.fernet import Fernet; print(Fernet.generate_key().decode())"
+#   2. facetrack-api: set FACETRACK_EMAIL_API_KEY (Resend re_... key).
+#   3. After both services exist, set FRONTEND_URL + CORS_ALLOWED_ORIGINS on
+#      facetrack-api to the facetrack-web URL (https://facetrack-web.onrender.com).
+#   4. Set REACT_APP_API_URL on facetrack-web to
+#      https://<your-api-host>.onrender.com/api/v1 BEFORE its first build
+#      (CRA inlines it at build time — changing it later needs a redeploy).
+#   5. Dashboard → facetrack-web → Redirects/Rewrites: add  /* → /index.html
+#      (Rewrite) so React Router deep links work.
+#   6. Optional: switch receipt signing to Ed25519 by pasting a PEM into
+#      FACETRACK_RECEIPT_ED25519_PRIVATE_KEY_PEM and setting
+#      FACETRACK_RECEIPT_SIGNING_ALGORITHM=Ed25519 (HMAC-SHA256 is default).
+
+databases:
+  - name: facetrack-postgres
+    plan: free
+
+services:
+  # ── Django API (HTTP + WebSocket via daphne) ──────────────────────────
+  - type: web
+    name: facetrack-api
+    runtime: python
+    plan: free
+    rootDir: backend
+    buildCommand: pip install -r requirements.txt && python manage.py collectstatic --noinput
+    preDeployCommand: python manage.py migrate
+    startCommand: daphne -b 0.0.0.0 -p $PORT facetrack.asgi:application
+    healthCheckPath: /api/v1/health/
+    autoDeploy: true
+    envVars:
+      - key: DJANGO_SETTINGS_MODULE
+        value: facetrack.settings.production
+      - key: DJANGO_DEBUG
+        value: 'False'
+      - key: SECRET_KEY
+        generateValue: true
+      - key: DATABASE_URL
+        fromDatabase:
+          name: facetrack-postgres
+          property: connectionString
+      - key: ALLOWED_HOSTS
+        # Leading-dot match covers <anything>.onrender.com (valid Django,
+        # and '*' stays forbidden by the startup checks).
+        value: .onrender.com
+      - key: FRONTEND_URL
+        sync: false
+      - key: CORS_ALLOWED_ORIGINS
+        sync: false
+      # Fernet key for embeddings / MFA / SMS secrets (see checklist step 1).
+      - key: BIOMETRIC_ENCRYPTION_KEY
+        sync: false
+      # Session receipts: HMAC-SHA256 keeps secrets single-line and
+      # Render-friendly (see checklist step 6 for Ed25519).
+      - key: FACETRACK_RECEIPT_SIGNING_ALGORITHM
+        value: HMAC-SHA256
+      - key: FACETRACK_RECEIPT_HMAC_SECRET
+        generateValue: true
+      # Production email over HTTPS (SMTP ports are blocked on free).
+      - key: EMAIL_BACKEND
+        value: facetrack.email_backend.ESPEmailBackend
+      - key: FACETRACK_EMAIL_PROVIDER
+        value: resend
+      - key: FACETRACK_EMAIL_API_KEY
+        sync: false
+      - key: DEFAULT_FROM_EMAIL
+        value: FaceTrack <noreply@facetrack.app>
+      # Optional: uncomment + fill to enable Sentry.
+      # - key: SENTRY_DSN
+      #   sync: false
+
+  # ── React dashboard (static site) ─────────────────────────────────────
+  - type: web
+    name: facetrack-web
+    env: static
+    plan: free
+    rootDir: frontend
+    # NODE_OPTIONS works around CRA5/webpack hashing on Node 17+ (OpenSSL 3).
+    # package-lock.json stays untouched per repo convention.
+    buildCommand: npm install --no-package-lock --no-audit --no-fund && NODE_OPTIONS=--openssl-legacy-provider npm run build
+    staticPublishPath: build
+    autoDeploy: true
+    envVars:
+      # Inlined into the JS bundle at build time — set BEFORE first deploy.
+      - key: REACT_APP_API_URL
+        sync: false
+
+# ── Paid-tier upgrade path (requires paid instances — NOT free) ──────────────
+# When ready for production scale, provision from the Dashboard (Blueprint
+# 'plan: free' is invalid for workers, so these stay manual):
+#   1. Redis (Render Key Value) → set REDIS_URL on facetrack-api.
+#   2. Background Worker, rootDir backend, plan starter+:
+#        buildCommand: pip install -r requirements.txt
+#        startCommand: celery -A facetrack worker -l info -Q recognition,sync,notifications,retention,default --concurrency 2
+#      (same env as facetrack-api: DATABASE_URL, SECRET_KEY,
+#       BIOMETRIC_ENCRYPTION_KEY, receipt + email vars).
+#   3. Cron Job (or a second worker running beat) for the scheduler:
+#        celery -A facetrack beat -l info --scheduler django_celery_beat.schedulers:DatabaseScheduler
+#   4. Attach a persistent disk to facetrack-api for media/, and upgrade
+#      PostgreSQL to a persistent plan.

@@ -3,7 +3,9 @@ FaceTrack Email Service — Phase C2.
 
 Sends transactional emails using Django's email backend.
 In development (EMAIL_BACKEND = console) all emails print to stdout.
-In production set EMAIL_BACKEND = smtp and supply credentials.
+In production use SMTP where ports are open, or the ESP HTTP backend
+(facetrack.email_backend.ESPEmailBackend) on hosts that block SMTP
+(e.g. Render Free) — see docs/deployment.md §Email.
 
 All public methods are designed to be called from Celery tasks so they
 never raise — they log errors and return False on failure.

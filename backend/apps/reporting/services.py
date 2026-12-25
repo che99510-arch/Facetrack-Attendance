@@ -132,9 +132,12 @@ def department_attendance_report(department, institution, academic_year=None):
     return rows
 
 
-def institution_analytics(institution):
+def institution_analytics(institution, department_id=None):
     """
     Platform-level aggregate stats for an institution.
+
+    When ``department_id`` is given (department_admin callers), every
+    count is scoped to that department; otherwise institution-wide.
     """
     from apps.attendance.models import AttendanceRecord
     from apps.courses.models import Course
@@ -142,16 +145,22 @@ def institution_analytics(institution):
     from apps.sessions.models import AttendanceSession
     from apps.students.models import Student
 
-    total_students = Student.objects.filter(
-        institution=institution, is_active=True).count()
-    total_courses = Course.objects.filter(
-        institution=institution, is_active=True).count()
-    total_sessions = AttendanceSession.objects.filter(
-        institution=institution).count()
-    finalized_sessions = AttendanceSession.objects.filter(
-        institution=institution, status='finalized').count()
+    student_qs = Student.objects.filter(institution=institution, is_active=True)
+    course_qs = Course.objects.filter(institution=institution, is_active=True)
+    session_qs = AttendanceSession.objects.filter(institution=institution)
+    record_qs = AttendanceRecord.objects.filter(session__institution=institution)
+    if department_id is not None:
+        student_qs = student_qs.filter(department_id=department_id)
+        course_qs = course_qs.filter(department_id=department_id)
+        session_qs = session_qs.filter(course__department_id=department_id)
+        record_qs = record_qs.filter(course__department_id=department_id)
 
-    all_records = AttendanceRecord.objects.filter(session__institution=institution)
+    total_students = student_qs.count()
+    total_courses = course_qs.count()
+    total_sessions = session_qs.count()
+    finalized_sessions = session_qs.filter(status='finalized').count()
+
+    all_records = record_qs
     agg = all_records.aggregate(
         avg_pct=Avg('attendance_percentage'),
         total_records=Count('id'),
@@ -171,6 +180,53 @@ def institution_analytics(institution):
         'deletion_receipts_count': deletion_receipts_count,
         'platform_avg_attendance_pct': round(agg['avg_pct'] or 0.0, 1),
     }
+
+
+def weekly_attendance_trend(institution, weeks=8, department_id=None):
+    """
+    Per-week attendance totals for the trailing ``weeks`` weeks.
+
+    Returns a list of dicts (oldest first):
+    [{week_start, week_label, sessions, present, total, attendance_pct}].
+    Weeks are computed in UTC from finalized + closed sessions.
+    When ``department_id`` is given, records are scoped to that department.
+    """
+    from datetime import timedelta
+    from django.utils import timezone
+    from apps.attendance.models import AttendanceRecord
+
+    weeks = max(1, min(int(weeks or 8), 26))
+    today = timezone.now().date()
+    # Monday of the current week (UTC)
+    this_monday = today - timedelta(days=today.weekday())
+
+    trend = []
+    for offset in range(weeks - 1, -1, -1):
+        week_start = this_monday - timedelta(weeks=offset)
+        week_end = week_start + timedelta(days=7)
+        records = AttendanceRecord.objects.filter(
+            session__institution=institution,
+            session__status__in=('finalized', 'closed'),
+            session__start_time__date__gte=week_start,
+            session__start_time__date__lt=week_end,
+        )
+        if department_id is not None:
+            records = records.filter(course__department_id=department_id)
+        agg = records.aggregate(
+            total=Count('id'),
+            present=Count('id', filter=Q(status__in=('present', 'late'))),
+        )
+        total = agg['total'] or 0
+        present = agg['present'] or 0
+        trend.append({
+            'week_start': week_start.isoformat(),
+            'week_label': week_start.strftime('%b %d'),
+            'sessions': records.values('session_id').distinct().count(),
+            'present': present,
+            'total': total,
+            'attendance_pct': round(present / total * 100, 1) if total else 0.0,
+        })
+    return trend
 
 
 def compliance_eligibility_overview(institution, user):

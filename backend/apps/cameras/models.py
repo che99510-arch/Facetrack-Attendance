@@ -82,6 +82,9 @@ class CameraSource(models.Model):
     frames_submitted_count = models.PositiveIntegerField(default=0)
     frames_error_count = models.PositiveIntegerField(default=0)
     consecutive_errors = models.PositiveIntegerField(default=0)
+    # Edge-agent telemetry reported with each heartbeat
+    frames_per_minute = models.PositiveIntegerField(default=0)
+    agent_version = models.CharField(max_length=32, blank=True, default='')
     last_error_message = models.CharField(max_length=300, blank=True, default='')
     last_error_at = models.DateTimeField(null=True, blank=True)
     created_at = models.DateTimeField(auto_now_add=True)

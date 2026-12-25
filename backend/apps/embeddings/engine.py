@@ -45,6 +45,42 @@ _insight_lock = threading.Lock()
 _insight_app = None
 
 
+class _StubFace:
+    """Minimal Face stand-in: only .bbox + .normed_embedding (all the pipeline uses)."""
+    __slots__ = ('bbox', 'normed_embedding')
+
+    def __init__(self, bbox, normed_embedding):
+        self.bbox = bbox
+        self.normed_embedding = normed_embedding
+
+
+class _StubApp:
+    """Deterministic test double for FaceAnalysis (E2E/CI only, DEBUG-gated).
+
+    Same pixels → same 512-D unit vector (proves the match path); different
+    pixels → near-orthogonal vectors (proves the unknown path); a blank frame
+    → no faces (proves the no-face path). Never touches the network.
+    """
+
+    def get(self, img):
+        import hashlib
+        if img is None:
+            return []
+        gray = cv2.cvtColor(img, cv2.COLOR_BGR2GRAY) if img.ndim == 3 else img
+        if float(gray.std()) < 1e-3:
+            return []  # blank frame → no face
+        tiny = cv2.resize(gray, (32, 32))
+        seed = int.from_bytes(hashlib.sha256(tiny.tobytes()).digest()[:4],
+                              'big')
+        rng = np.random.RandomState(seed)
+        vec = rng.randn(512).astype(np.float32)
+        vec /= float(np.linalg.norm(vec))
+        h, w = gray.shape[:2]
+        bbox = np.array([w * 0.3, h * 0.25, w * 0.7, h * 0.75],
+                        dtype=np.float32)
+        return [_StubFace(bbox, vec)]
+
+
 def _get_insight_app():
     """Lazy-load the InsightFace FaceAnalysis app (downloads model on first call)."""
     global _insight_app
@@ -52,6 +88,15 @@ def _get_insight_app():
         return _insight_app
     with _insight_lock:
         if _insight_app is not None:   # double-checked locking
+            return _insight_app
+        if FACE_SETTINGS.get('ENGINE_BACKEND') == 'stub':
+            if not settings.DEBUG:
+                raise RuntimeError(
+                    'FACE_ENGINE_BACKEND=stub is a test double and refuses '
+                    'to run with DEBUG=False.')
+            _insight_app = _StubApp()
+            logger.warning('Recognition stub backend active (deterministic '
+                           'test double — E2E/CI only, never production).')
             return _insight_app
         import insightface
         app = insightface.app.FaceAnalysis(

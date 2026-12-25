@@ -508,6 +508,7 @@ export default function CameraFleetPanel({ onOpenDiagnostics }) {
                 <th className="py-3 pr-3">Classroom &amp; Dedup</th>
                 <th className="py-3 pr-3">5-State Health</th>
                 <th className="py-3 pr-3">Heartbeat / Frame</th>
+                <th className="py-3 pr-3">Agent Telemetry</th>
                 <th className="py-3 pr-3">Dual-Key Token</th>
                 <th className="py-3 pr-4 text-right">Actions</th>
               </tr>
@@ -560,6 +561,13 @@ export default function CameraFleetPanel({ onOpenDiagnostics }) {
                       <p className="text-slate-500">
                         Frame: {timeAgo(cam.last_frame_at)}
                         {cam.frames_submitted_count ? ` (${cam.frames_submitted_count})` : ''}
+                      </p>
+                    </td>
+                    <td className="py-3 pr-3 text-xs text-slate-400"
+                      data-testid={`telemetry-${cam.id}`}>
+                      <p>{cam.frames_per_minute ?? 0} frames/min</p>
+                      <p className="text-slate-500">
+                        agent {cam.agent_version || '—'}
                       </p>
                     </td>
                     <td className="py-3 pr-3 text-xs">

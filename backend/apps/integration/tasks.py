@@ -429,6 +429,96 @@ def sync_students_from_school():
 
 
 @shared_task(queue='sync')
+def sync_timetables_from_school():
+    """
+    Legacy: sync timetables using global adapter config.
+
+    Rows whose course/lecturer cannot be resolved are skipped (counted),
+    never created as garbage: run student/course sync first.
+    """
+    from datetime import time as dtime
+    from apps.courses.models import Course
+    from apps.integration.adapter import get_school_adapter
+    from apps.sessions.models import Classroom
+    from apps.timetables.models import Timetable
+    from apps.users.models import User
+
+    adapter = get_school_adapter()
+    rows = adapter.fetch_timetables()
+    created, updated, skipped = 0, 0, 0
+
+    def _parse_time(value):
+        if isinstance(value, dtime):
+            return value
+        try:
+            parts = str(value or '').strip().split(':')
+            return dtime(int(parts[0]), int(parts[1]),
+                         int(parts[2]) if len(parts) > 2 else 0)
+        except (ValueError, IndexError):
+            return None
+
+    for row in rows:
+        course = Course.objects.filter(
+            external_id=str(row.get('course_id') or row.get('course_external_id') or '')
+        ).first() or Course.objects.filter(
+            course_code=str(row.get('course_code') or '')
+        ).first()
+        lecturer = User.objects.filter(
+            email__iexact=str(row.get('lecturer_email') or ''),
+            role='lecturer',
+        ).first()
+        day = str(row.get('day_of_week') or '').strip().lower()
+        start = _parse_time(row.get('start_time'))
+        end = _parse_time(row.get('end_time'))
+        if (course is None or lecturer is None
+                or day not in dict(Timetable.DayOfWeek.choices)
+                or start is None or end is None or start >= end):
+            skipped += 1
+            continue
+        classroom = None
+        classroom_code = str(row.get('classroom_code') or '').strip()
+        if classroom_code:
+            classroom = Classroom.objects.filter(
+                institution=course.institution,
+                code=classroom_code).first()
+        external_id = str(row.get('id') or row.get('external_id') or '')
+        lookup = {'institution': course.institution}
+        if external_id:
+            lookup['external_id'] = external_id
+        else:
+            # No school-system id: match on the natural key instead of
+            # collapsing every row into external_id=''.
+            lookup.update({
+                'course': course, 'lecturer': lecturer,
+                'day_of_week': day, 'start_time': start,
+                'semester': str(row.get('semester') or ''),
+                'academic_year': str(row.get('academic_year') or ''),
+            })
+        obj, was_created = Timetable.objects.update_or_create(
+            defaults={
+                'course': course,
+                'lecturer': lecturer,
+                'classroom': classroom,
+                'day_of_week': day,
+                'start_time': start,
+                'end_time': end,
+                'semester': str(row.get('semester') or ''),
+                'academic_year': str(row.get('academic_year') or ''),
+                'external_id': external_id,
+                'is_active': bool(row.get('is_active', True)),
+            },
+            **lookup,
+        )
+        if was_created:
+            created += 1
+        else:
+            updated += 1
+    logger.info('Legacy timetable sync: %d created, %d updated, %d skipped',
+                created, updated, skipped)
+    return {'created': created, 'updated': updated, 'skipped': skipped}
+
+
+@shared_task(queue='sync')
 def sync_courses_from_school():
     """Legacy: sync courses using global adapter config."""
     from apps.integration.adapter import get_school_adapter

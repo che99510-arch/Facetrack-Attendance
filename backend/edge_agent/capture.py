@@ -13,7 +13,9 @@ laptop webcam, or RTSP/IP camera) on a Raspberry Pi / mini PC. It:
      which active session the camera belongs to, so the agent never needs
      to know session or course details.
   5. Sends a heartbeat every 30 s so the health monitor marks the camera
-     ONLINE, and OFFLINE automatically if heartbeats stop.
+     ONLINE, and OFFLINE automatically if heartbeats stop. Heartbeats
+     include throughput telemetry (frames submitted in the trailing
+     minute) and the agent version for the Devices fleet dashboard.
 
 The heavy recognition inference runs on the FaceTrack server — this agent
 only captures, samples, and submits. It has no Django dependencies:
@@ -48,6 +50,8 @@ log = logging.getLogger('facetrack.agent')
 
 FRAME_JPEG_QUALITY = 80
 MAX_BACKOFF_SECONDS = 60
+AGENT_VERSION = '1.1.0'
+FPM_WINDOW_SECONDS = 60.0
 
 
 @dataclass
@@ -86,8 +90,14 @@ def build_submit_payload(camera_id: str, frame_b64: str) -> dict:
     }
 
 
-def build_heartbeat_payload(camera_id: str) -> dict:
-    return {'camera_id': camera_id}
+def build_heartbeat_payload(camera_id: str, frames_per_minute: int = 0,
+                            agent_version: str = AGENT_VERSION) -> dict:
+    """Heartbeat payload with throughput telemetry (agent 1.1.0+)."""
+    return {
+        'camera_id': camera_id,
+        'frames_per_minute': max(0, int(frames_per_minute or 0)),
+        'agent_version': agent_version or AGENT_VERSION,
+    }
 
 
 def source_to_capture_arg(source: str):
@@ -108,6 +118,9 @@ class EdgeAgent:
         self.cap = None
         self.consecutive_failures = 0
         self._heartbeat_stop = threading.Event()
+        # monotonic timestamps of successful frame submits (trailing window
+        # for frames-per-minute telemetry)
+        self._submit_times: list = []
 
     # ── HTTP ────────────────────────────────────────────────────────────────
 
@@ -118,11 +131,21 @@ class EdgeAgent:
         r.raise_for_status()
         return r.json()
 
+    def current_fpm(self) -> int:
+        """Frames submitted in the trailing 60 s window."""
+        cutoff = time.monotonic() - FPM_WINDOW_SECONDS
+        self._submit_times = [t for t in self._submit_times if t >= cutoff]
+        return len(self._submit_times)
+
     def send_heartbeat(self) -> bool:
         url = f'{self.config.backend_url}/api/v1/cameras/{self.config.camera_id}/heartbeat/'
+        payload = build_heartbeat_payload(
+            self.config.camera_id,
+            frames_per_minute=self.current_fpm(),
+            agent_version=AGENT_VERSION,
+        )
         try:
-            r = self.session.post(url, json=build_heartbeat_payload(self.config.camera_id),
-                                  timeout=self.config.timeout)
+            r = self.session.post(url, json=payload, timeout=self.config.timeout)
             r.raise_for_status()
             return True
         except requests.RequestException as e:
@@ -189,6 +212,7 @@ class EdgeAgent:
             frame_b64 = encode_frame(frame)
             result = self.submit_frame(frame_b64)
             self.consecutive_failures = 0
+            self._submit_times.append(time.monotonic())
             status = result.get('status')
             if status == 'no_active_session':
                 log.debug('No active session; frame not needed right now')
@@ -208,7 +232,8 @@ class EdgeAgent:
 
     def run(self):
         log.info(
-            f'FaceTrack edge agent starting — camera={self.config.camera_id} '
+            f'FaceTrack edge agent v{AGENT_VERSION} starting — '
+            f'camera={self.config.camera_id} '
             f'source={self.config.source} interval={self.config.interval}s '
             f'backend={self.config.backend_url}')
 

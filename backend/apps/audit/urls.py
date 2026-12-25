@@ -1,5 +1,6 @@
 from django.urls import path
 from .views import (
+    ActiveClassroomsView,
     AuditLogExportCSVView,
     AuditLogListView,
     AdminDashboardView,
@@ -25,4 +26,5 @@ urlpatterns = [
     path('dead-letter/', InstitutionDeadLetterListView.as_view(), name='admin-monitor-dead-letter'),
     path('queue-status/', QueueStatusView.as_view(), name='admin-queue-status'),
     path('recognition-analytics/', RecognitionAnalyticsView.as_view(), name='admin-recognition-analytics'),
+    path('active-classrooms/', ActiveClassroomsView.as_view(), name='admin-active-classrooms'),
 ]

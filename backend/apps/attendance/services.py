@@ -248,15 +248,22 @@ class AttendanceService:
 
     @staticmethod
     def approve_record(record, approved_by):
-        """Legacy approval → override to 'present'."""
-        return AttendanceService.override_record(
+        """Legacy approval → override to 'present' + notify the student."""
+        record = AttendanceService.override_record(
             record, 'present', 'Lecturer approved', approved_by)
+        from apps.notifications.services import NotificationService
+        NotificationService.notify_attendance_approved(record)
+        return record
 
     @staticmethod
     def reject_record(record, rejected_by, reason: str = ''):
-        """Legacy rejection → override to 'absent'."""
-        return AttendanceService.override_record(
+        """Legacy rejection → override to 'absent' + notify the student."""
+        record = AttendanceService.override_record(
             record, 'absent', reason or 'Lecturer rejected', rejected_by)
+        from apps.notifications.services import NotificationService
+        NotificationService.notify_attendance_rejected(
+            record, reason or 'Lecturer rejected')
+        return record
 
     @staticmethod
     def bulk_approve_session(session, approved_by):

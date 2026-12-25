@@ -131,6 +131,33 @@ class PlatformGlobalHealthView(APIView):
             'failed_pushes': failed_syncs,
         }
 
+        # Backups — latest verified run (recorded via `manage.py record_backup`)
+        from apps.audit.models import BackupLog
+        latest_backup = BackupLog.objects.order_by('-created_at').first()
+        backup_max_age_hours = getattr(
+            settings, 'BACKUP_MAX_AGE_HOURS', 24)
+        if latest_backup is None:
+            services['backups'] = {
+                'status': 'warning',
+                'detail': 'No backup run recorded yet.',
+            }
+            overall = 'degraded' if overall == 'healthy' else overall
+        else:
+            age_hours = (timezone.now() - latest_backup.created_at).total_seconds() / 3600
+            stale = (latest_backup.status != BackupLog.Status.VERIFIED
+                     or age_hours > backup_max_age_hours)
+            services['backups'] = {
+                'status': 'warning' if stale else 'ok',
+                'scope': latest_backup.scope,
+                'backup_status': latest_backup.status,
+                'recorded_at': latest_backup.created_at.isoformat(),
+                'age_hours': round(age_hours, 1),
+                'max_age_hours': backup_max_age_hours,
+                'size_bytes': latest_backup.size_bytes,
+            }
+            if stale:
+                overall = 'degraded' if overall == 'healthy' else overall
+
         return Response({
             'status': overall,
             'checked_at': timezone.now().isoformat(),

@@ -33,7 +33,7 @@ from apps.attendance.models import AttendancePolicy
 
 from edge_agent.capture import (
     encode_frame, build_submit_payload, build_heartbeat_payload,
-    source_to_capture_arg, AgentConfig,
+    source_to_capture_arg, AgentConfig, AGENT_VERSION,
 )
 
 
@@ -340,7 +340,14 @@ class TestEdgeAgentHelpers:
         assert 'timestamp' in payload
 
     def test_heartbeat_payload_shape(self):
-        assert build_heartbeat_payload('cam-1') == {'camera_id': 'cam-1'}
+        payload = build_heartbeat_payload('cam-1')
+        assert payload['camera_id'] == 'cam-1'
+        assert payload['frames_per_minute'] == 0
+        assert payload['agent_version'] == AGENT_VERSION
+        payload = build_heartbeat_payload('cam-1', frames_per_minute=28,
+                                          agent_version='1.1.0-test')
+        assert payload['frames_per_minute'] == 28
+        assert payload['agent_version'] == '1.1.0-test'
 
     def test_source_mapping(self):
         assert source_to_capture_arg('0') == 0

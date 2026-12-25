@@ -422,6 +422,52 @@ class SessionStopView(APIView):
         return Response(AttendanceSessionSerializer(session).data)
 
 
+class SessionPauseView(APIView):
+    """Pause an active session (requires can_start_sessions; excludes tech_operator)."""
+    permission_classes = [CanGradeAttendance('can_start_sessions')]
+
+    def post(self, request, pk):
+        session = _get_scoped_session(request, pk)
+        if session is None:
+            return Response({'detail': 'Session not found.'}, status=status.HTTP_404_NOT_FOUND)
+        try:
+            session = SessionService.pause_session(session)
+        except ValueError as e:
+            return Response({'detail': str(e)}, status=status.HTTP_400_BAD_REQUEST)
+        AuditService.log(
+            user=request.user,
+            action='SESSION_PAUSED',
+            resource_type='attendance_session',
+            resource_id=str(session.id),
+            new_value={'status': session.status},
+            request=request,
+        )
+        return Response(AttendanceSessionSerializer(session).data)
+
+
+class SessionResumeView(APIView):
+    """Resume a paused session (requires can_start_sessions; excludes tech_operator)."""
+    permission_classes = [CanGradeAttendance('can_start_sessions')]
+
+    def post(self, request, pk):
+        session = _get_scoped_session(request, pk)
+        if session is None:
+            return Response({'detail': 'Session not found.'}, status=status.HTTP_404_NOT_FOUND)
+        try:
+            session = SessionService.resume_session(session)
+        except ValueError as e:
+            return Response({'detail': str(e)}, status=status.HTTP_400_BAD_REQUEST)
+        AuditService.log(
+            user=request.user,
+            action='SESSION_RESUMED',
+            resource_type='attendance_session',
+            resource_id=str(session.id),
+            new_value={'status': session.status},
+            request=request,
+        )
+        return Response(AttendanceSessionSerializer(session).data)
+
+
 class SessionExtendView(APIView):
     """
     Extend the end time of a scheduled/active/paused session.
@@ -510,7 +556,9 @@ class SessionRecordsView(generics.ListAPIView):
         if session is None:
             return AttendanceRecord.objects.none()
         return AttendanceRecord.objects.filter(
-            session=session).select_related('student', 'course')
+            session=session).select_related(
+            'student', 'course').order_by('student__last_name',
+                                          'student__first_name', 'id')
 
     def get_serializer_class(self):
         from apps.attendance.serializers import AttendanceRecordSerializer

@@ -33,6 +33,9 @@ export default function ConnectorsSyncPanel({ onDataChanged }) {
     adapter_type: 'simulated',
     base_url: 'http://localhost:8001',
     max_enrollment_drop_pct: 25,
+    auth_scheme: 'bearer',
+    auth_username: '',
+    verify_tls: true,
   });
 
   // Mapping config drawer state
@@ -84,9 +87,14 @@ export default function ConnectorsSyncPanel({ onDataChanged }) {
         is_active: true,
         field_mapping: mappingSchema?.default_mapping_config || {},
       };
+      if (newConn.adapter_type === 'rest') {
+        payload.auth_scheme = newConn.auth_scheme;
+        payload.auth_username = (newConn.auth_username || '').trim();
+        payload.verify_tls = newConn.verify_tls !== false;
+      }
       await api.post('/integration/connections/', payload);
       toast.success(`Connector "${payload.name}" created`);
-      setNewConn({ name: '', adapter_type: 'simulated', base_url: 'http://localhost:8001', max_enrollment_drop_pct: 25 });
+      setNewConn({ name: '', adapter_type: 'simulated', base_url: 'http://localhost:8001', max_enrollment_drop_pct: 25, auth_scheme: 'bearer', auth_username: '', verify_tls: true });
       setShowCreate(false);
       loadAll();
       onDataChanged?.();
@@ -316,6 +324,46 @@ export default function ConnectorsSyncPanel({ onDataChanged }) {
                 onChange={(e) => setNewConn((p) => ({ ...p, base_url: e.target.value }))}
               />
             </div>
+            {newConn.adapter_type === 'rest' && (
+              <>
+                <div>
+                  <label className="block text-xs text-slate-400 mb-1" htmlFor="sms-auth">Auth scheme</label>
+                  <select
+                    id="sms-auth"
+                    className="input text-sm"
+                    value={newConn.auth_scheme}
+                    onChange={(e) => setNewConn((p) => ({ ...p, auth_scheme: e.target.value }))}
+                  >
+                    <option value="bearer">Bearer token</option>
+                    <option value="api_key">API key header (X-API-Key)</option>
+                    <option value="basic">HTTP Basic (username + key)</option>
+                  </select>
+                </div>
+                {newConn.auth_scheme === 'basic' && (
+                  <div>
+                    <label className="block text-xs text-slate-400 mb-1" htmlFor="sms-username">API username</label>
+                    <input
+                      id="sms-username"
+                      className="input text-sm"
+                      placeholder="sis-service-account"
+                      value={newConn.auth_username}
+                      onChange={(e) => setNewConn((p) => ({ ...p, auth_username: e.target.value }))}
+                    />
+                  </div>
+                )}
+                <div className="flex items-end pb-2">
+                  <label className="flex items-center gap-2 text-xs text-slate-300" htmlFor="sms-verify-tls">
+                    <input
+                      id="sms-verify-tls"
+                      type="checkbox"
+                      checked={newConn.verify_tls !== false}
+                      onChange={(e) => setNewConn((p) => ({ ...p, verify_tls: e.target.checked }))}
+                    />
+                    Verify school TLS certificate
+                  </label>
+                </div>
+              </>
+            )}
             <div>
               <label className="block text-xs text-slate-400 mb-1" htmlFor="sms-drop-guard">
                 Max enrollment drop (%)
