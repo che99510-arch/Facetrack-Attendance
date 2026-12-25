@@ -222,11 +222,21 @@ class SMSConnectionRotateKeyView(APIView):
 
 
 class RunFullSyncView(APIView):
-    """Trigger a full academic data sync for a connection."""
+    """
+    POST /api/v1/integration/connections/<pk>/sync/
+
+    Supports:
+      - Legacy queued sync (empty body / no dry_run/guard options) -> 202 queued
+      - Synchronous dry-run diff preview (``dry_run: true``) -> 200 diff preview
+      - Guarded canonical sync (``dry_run: false, max_enrollment_drop_pct?, force_override_hold?``)
+        -> 200 applied OR 409 Conflict when held by max_enrollment_drop_pct guard.
+    """
     permission_classes = [_CAN_MANAGE_INTEGRATIONS]
 
     def post(self, request, pk):
         from .tasks import run_full_sync
+        from .sync_engine import execute_canonical_sync
+
         connection = get_institution_queryset(
             request.user, SMSConnection).filter(pk=pk).first()
         if not connection:
@@ -236,12 +246,138 @@ class RunFullSyncView(APIView):
             return Response(
                 {'detail': 'Connection is disabled. Enable it before syncing.'},
                 status=status.HTTP_400_BAD_REQUEST)
+
+        body = request.data if isinstance(request.data, dict) else {}
+        dry_run = bool(body.get('dry_run', False))
+        has_guard_opts = any(
+            k in body for k in ('dry_run', 'max_enrollment_drop_pct', 'force_override_hold', 'mapping_override', 'synchronous')
+        )
+
+        if dry_run or body.get('synchronous') or ('max_enrollment_drop_pct' in body) or body.get('force_override_hold'):
+            adapter = get_adapter_for_connection(connection)
+            res = execute_canonical_sync(
+                institution=connection.institution,
+                adapter=adapter,
+                connection=connection,
+                dry_run=dry_run,
+                force_override_hold=bool(body.get('force_override_hold', False)),
+                mapping_override=body.get('mapping_override'),
+                max_enrollment_drop_pct=body.get('max_enrollment_drop_pct'),
+                actor=request.user,
+                request=request,
+            )
+            if res['status'] == 'held':
+                return Response(res, status=status.HTTP_409_CONFLICT)
+            return Response(res, status=status.HTTP_200_OK)
+
         task = run_full_sync.delay(str(connection.id))
         return Response({
             'task_id': task.id,
             'connection_id': str(connection.id),
             'status': 'queued',
         }, status=status.HTTP_202_ACCEPTED)
+
+
+class DryRunSyncView(APIView):
+    """
+    POST /api/v1/integration/connections/<pk>/dry-run/
+
+    Zero-mutation dry-run diff preview across all 5 canonical DTOs
+    (OrgNode, Person, Course, SectionSlot, Enrollment) + max_enrollment_drop_pct
+    hold guard evaluation.
+    """
+    permission_classes = [_CAN_MANAGE_INTEGRATIONS]
+
+    def post(self, request, pk):
+        from .sync_engine import execute_canonical_sync
+        from .canonical import validate_mapping_config
+
+        connection = get_institution_queryset(
+            request.user, SMSConnection).filter(pk=pk).first()
+        if not connection:
+            return Response({'detail': 'Connection not found.'},
+                            status=status.HTTP_404_NOT_FOUND)
+
+        body = request.data if isinstance(request.data, dict) else {}
+        mapping_override = body.get('mapping_override')
+        if mapping_override is not None:
+            try:
+                mapping_override = validate_mapping_config(mapping_override)
+            except ValueError as exc:
+                return Response({'field_mapping': [str(exc)]}, status=status.HTTP_400_BAD_REQUEST)
+
+        adapter = get_adapter_for_connection(connection)
+        res = execute_canonical_sync(
+            institution=connection.institution,
+            adapter=adapter,
+            connection=connection,
+            dry_run=True,
+            mapping_override=mapping_override,
+            max_enrollment_drop_pct=body.get('max_enrollment_drop_pct'),
+            actor=request.user,
+            request=request,
+        )
+        return Response(res, status=status.HTTP_200_OK)
+
+
+class ValidateMappingView(APIView):
+    """
+    POST /api/v1/integration/connections/<pk>/validate-mapping/
+
+    Validates a canonical JSON mapping config (either from request body or the
+    stored connection config) and dry-run maps sample SMS records into the 5
+    canonical DTOs.
+    """
+    permission_classes = [_CAN_MANAGE_INTEGRATIONS]
+
+    def post(self, request, pk):
+        from .canonical import (
+            CANONICAL_ENTITIES,
+            map_raw_to_course,
+            map_raw_to_enrollment,
+            map_raw_to_org_node,
+            map_raw_to_person,
+            map_raw_to_section_slot,
+            validate_mapping_config,
+        )
+
+        connection = get_institution_queryset(
+            request.user, SMSConnection).filter(pk=pk).first()
+        if not connection:
+            return Response({'detail': 'Connection not found.'},
+                            status=status.HTTP_404_NOT_FOUND)
+
+        raw_mapping = request.data.get('field_mapping', connection.field_mapping or {})
+        try:
+            cleaned = validate_mapping_config(raw_mapping)
+        except ValueError as exc:
+            return Response({'valid': False, 'errors': [str(exc)]}, status=status.HTTP_400_BAD_REQUEST)
+
+        adapter = get_adapter_for_connection(connection)
+        sample_limit = 3
+        sample_dtos = {
+            'OrgNode': [map_raw_to_org_node(r, cleaned).to_dict() for r in (adapter.fetch_org_nodes() or [])[:sample_limit] if isinstance(r, dict)],
+            'Person': [map_raw_to_person(r, cleaned).to_dict() for r in (adapter.fetch_students() or [])[:sample_limit] if isinstance(r, dict)],
+            'Course': [map_raw_to_course(r, cleaned).to_dict() for r in (adapter.fetch_courses() or [])[:sample_limit] if isinstance(r, dict)],
+            'SectionSlot': [map_raw_to_section_slot(r, cleaned).to_dict() for r in (adapter.fetch_section_slots() or [])[:sample_limit] if isinstance(r, dict)],
+            'Enrollment': [map_raw_to_enrollment(r, cleaned).to_dict() for r in (adapter.fetch_course_registrations() or [])[:sample_limit] if isinstance(r, dict)],
+        }
+        return Response({
+            'valid': True,
+            'connection_id': str(connection.id),
+            'mapping_mode': 'canonical' if any(k in cleaned for k in CANONICAL_ENTITIES) else ('flat' if cleaned else 'default'),
+            'cleaned_mapping': cleaned,
+            'sample_mapped': sample_dtos,
+        })
+
+
+class IntegrationCanonicalSchemaView(APIView):
+    """GET /api/v1/integration/canonical-schema/ — canonical 5-DTO schema & JSON mapping config."""
+    permission_classes = [IsAdminOrLecturer]
+
+    def get(self, request):
+        from .academic_views import CanonicalSchemaView
+        return CanonicalSchemaView().get(request)
 
 
 class SyncRunListView(generics.ListAPIView):

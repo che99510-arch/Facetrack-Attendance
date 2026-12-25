@@ -3,6 +3,7 @@ Integration models — per-institution SMS connections, sync runs, and logs.
 """
 import uuid
 from django.db import models
+from django.utils import timezone
 from apps.institutions.defaults import bootstrap_default_institution
 
 
@@ -41,6 +42,9 @@ class SMSConnection(models.Model):
     # Stage 6: per-connector field mapping {source_field: target_field} used
     # to normalise records pulled from an external SMS into FaceTrack fields.
     field_mapping = models.JSONField(default=dict, blank=True)
+    max_enrollment_drop_pct = models.FloatField(
+        default=25.0,
+        help_text='Hold full sync when incoming enrollment drops by more than this percentage (0-100).')
     timeout_seconds = models.PositiveIntegerField(default=30)
     connection_status = models.CharField(max_length=20,
         choices=ConnectionStatus.choices, default=ConnectionStatus.INACTIVE)
@@ -113,6 +117,7 @@ class SyncRun(models.Model):
         SUCCESS = 'success', 'Success'
         PARTIAL = 'partial', 'Partial (some errors)'
         FAILED = 'failed', 'Failed'
+        HELD = 'held', 'Held (Safety Guard)'
 
     id = models.UUIDField(primary_key=True, default=uuid.uuid4, editable=False)
     connection = models.ForeignKey(SMSConnection, on_delete=models.CASCADE,
@@ -120,11 +125,14 @@ class SyncRun(models.Model):
     run_type = models.CharField(max_length=20, choices=RunType.choices)
     status = models.CharField(max_length=20, choices=RunStatus.choices,
                                default=RunStatus.RUNNING)
+    dry_run = models.BooleanField(default=False)
     records_fetched = models.PositiveIntegerField(default=0)
     records_created = models.PositiveIntegerField(default=0)
     records_updated = models.PositiveIntegerField(default=0)
     records_failed = models.PositiveIntegerField(default=0)
     error_detail = models.TextField(blank=True)
+    diff_summary = models.JSONField(default=dict, blank=True)
+    hold_reason = models.TextField(blank=True, default='')
     # ISO8601 cursor for incremental sync — the last updated_at seen
     sync_cursor = models.CharField(max_length=50, blank=True)
     started_at = models.DateTimeField(auto_now_add=True)
@@ -171,3 +179,64 @@ class SynchronizationLog(models.Model):
 
     def __str__(self):
         return f'SyncLog {self.id} ({self.sync_status})'
+
+
+class DeadLetterWebhook(models.Model):
+    """
+    Dead-letter monitor entry for failed outbound webhooks, attendance pushes,
+    or SMS synchronization deliveries (Phase 6 Platform Super Admin & Compliance).
+
+    Never stores raw API keys, webhook secrets, or unredacted credentials.
+    """
+    class SourceType(models.TextChoices):
+        WEBHOOK = 'webhook', 'Outbound Webhook'
+        ATTENDANCE_PUSH = 'attendance_push', 'Attendance Push'
+        SMS_SYNC = 'sms_sync', 'SMS Sync'
+
+    class Status(models.TextChoices):
+        DEAD_LETTER = 'dead_letter', 'Dead Letter'
+        RETRYING = 'retrying', 'Retrying'
+        RESOLVED = 'resolved', 'Resolved'
+
+    id = models.UUIDField(primary_key=True, default=uuid.uuid4, editable=False)
+    institution = models.ForeignKey(
+        'institutions.Institution', on_delete=models.CASCADE,
+        related_name='dead_letter_webhooks')
+    connection = models.ForeignKey(
+        SMSConnection, on_delete=models.SET_NULL, null=True, blank=True,
+        related_name='dead_letter_webhooks')
+    sync_log = models.ForeignKey(
+        SynchronizationLog, on_delete=models.SET_NULL, null=True, blank=True,
+        related_name='dead_letter_webhooks')
+    source_type = models.CharField(
+        max_length=30, choices=SourceType.choices, default=SourceType.WEBHOOK)
+    endpoint = models.CharField(max_length=500, blank=True, default='')
+    event_type = models.CharField(max_length=120, blank=True, default='')
+    payload = models.JSONField(default=dict, blank=True)
+    headers_meta = models.JSONField(
+        default=dict, blank=True,
+        help_text='Non-secret diagnostic headers (credentials always redacted)')
+    error_message = models.TextField(blank=True, default='')
+    response_code = models.IntegerField(null=True, blank=True)
+    attempt_count = models.PositiveIntegerField(default=1)
+    status = models.CharField(
+        max_length=20, choices=Status.choices, default=Status.DEAD_LETTER)
+    last_failed_at = models.DateTimeField(default=timezone.now)
+    resolved_at = models.DateTimeField(null=True, blank=True)
+    resolved_by = models.ForeignKey(
+        'users.User', on_delete=models.SET_NULL, null=True, blank=True,
+        related_name='resolved_dead_letters')
+    resolution_note = models.TextField(blank=True, default='')
+    created_at = models.DateTimeField(auto_now_add=True)
+    updated_at = models.DateTimeField(auto_now=True)
+
+    class Meta:
+        db_table = 'dead_letter_webhooks'
+        ordering = ['-last_failed_at', '-created_at']
+        indexes = [
+            models.Index(fields=['status', 'last_failed_at']),
+            models.Index(fields=['institution', 'status']),
+        ]
+
+    def __str__(self):
+        return f'DeadLetter {self.id} ({self.institution_id} / {self.status})'

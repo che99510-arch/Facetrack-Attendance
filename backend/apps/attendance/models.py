@@ -60,6 +60,21 @@ class AttendancePolicy(models.Model):
     #   ≥ 0.50 auto-accept  |  ≥ 0.35 verification queue  |  < 0.35 unknown
     high_confidence_threshold = models.FloatField(default=0.50)
     low_confidence_threshold = models.FloatField(default=0.35)
+    # Minimum top-1 vs top-2 cosine margin required for confident auto-accept
+    match_margin_threshold = models.FloatField(
+        default=0.05,
+        help_text='Minimum cosine margin between top-1 and top-2 candidates to prevent ambiguous matches',
+    )
+    # Suppress duplicate recognition observations within this window (seconds)
+    dedup_window_seconds = models.PositiveIntegerField(
+        default=15,
+        help_text='Suppress duplicate observations/alerts for the same student within this window',
+    )
+    # Tier 2 institution-wide check: flag matched students outside the frozen session roster
+    flag_unenrolled_matches = models.BooleanField(
+        default=True,
+        help_text='Check institution embeddings when Tier-1 frozen roster misses and flag out-of-roster matches',
+    )
 
     is_active = models.BooleanField(default=True)
     created_at = models.DateTimeField(auto_now_add=True)
@@ -244,11 +259,20 @@ class AttendanceRecord(models.Model):
         'attendance_sessions.AttendanceSession', on_delete=models.CASCADE,
         related_name='attendance_records')
     student = models.ForeignKey(
-        'students.Student', on_delete=models.CASCADE,
+        'students.Student', on_delete=models.SET_NULL,
+        null=True, blank=True,
         related_name='attendance_records')
     course = models.ForeignKey(
         'courses.Course', on_delete=models.CASCADE,
         related_name='attendance_records')
+
+    # ── Anonymized historical totals preservation (Phase 6 compliance) ────
+    is_anonymized = models.BooleanField(
+        default=False,
+        help_text='True when student biometrics/PII were erased while keeping anonymized historical totals')
+    anonymized_label = models.CharField(
+        max_length=64, blank=True, default='',
+        help_text='Non-identifying label retained after biometric erasure (e.g. ANON-1a2b3c4d)')
 
     # ── Computed attendance facts ──────────────────────────────────────────
     status = models.CharField(max_length=30, choices=Status.choices,
@@ -292,5 +316,6 @@ class AttendanceRecord(models.Model):
         ]
 
     def __str__(self):
-        return (f'{self.student.student_id} — '
-                f'{self.course.course_code} ({self.status})')
+        label = (self.student.student_id if self.student_id
+                 else (self.anonymized_label or 'ANONYMIZED'))
+        return f'{label} — {self.course.course_code} ({self.status})'

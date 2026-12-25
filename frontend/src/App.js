@@ -1,7 +1,8 @@
 import React, { useEffect } from 'react';
-import { Routes, Route } from 'react-router-dom';
+import { Routes, Route, Navigate } from 'react-router-dom';
 import { useDispatch, useSelector } from 'react-redux';
 import { restoreAuth } from './store/slices/authSlice';
+import { getDefaultRoute } from './utils/roleRoutes';
 
 // Layouts
 import AuthLayout from './layouts/AuthLayout';
@@ -14,6 +15,7 @@ import VerifyEmailPage from './pages/auth/VerifyEmailPage';
 import ForgotPasswordPage from './pages/auth/ForgotPasswordPage';
 import ResetPasswordPage from './pages/auth/ResetPasswordPage';
 import AcceptInvitationPage from './pages/auth/AcceptInvitationPage';
+import InvitePage from './pages/auth/InvitePage';
 import PendingApprovalPage from './pages/auth/PendingApprovalPage';
 
 // Errors
@@ -27,10 +29,13 @@ import OnboardingWizard from './pages/admin/OnboardingWizard';
 import PlatformDashboard from './pages/platform/PlatformDashboard';
 import PlatformInstitutions from './pages/platform/PlatformInstitutions';
 import PlatformApplications from './pages/platform/PlatformApplications';
+import PlatformAuditLogs from './pages/platform/PlatformAuditLogs';
+import PlatformSystemHealth from './pages/platform/PlatformSystemHealth';
 
-// ── Stage 5: five consolidated workspaces ──────────────────────────
+// ── Stage 5 & Phase 3/4/5/6 consolidated workspaces ────────────────
 import OverviewWorkspace from './pages/app/OverviewWorkspace';
 import SessionsWorkspace from './pages/app/SessionsWorkspace';
+import LiveSessionStudio from './pages/sessions/LiveSessionStudio';
 import AcademicWorkspace from './pages/app/AcademicWorkspace';
 import DevicesWorkspace from './pages/app/DevicesWorkspace';
 import ComplianceWorkspace from './pages/app/ComplianceWorkspace';
@@ -70,7 +75,6 @@ import {
 
 // Lecturer / attendance officer
 import LecturerDashboard from './pages/lecturer/LecturerDashboard';
-import LecturerSession from './pages/lecturer/LecturerSession';
 import LecturerSessions from './pages/lecturer/LecturerSessions';
 import LecturerApprovals from './pages/lecturer/LecturerApprovals';
 
@@ -79,9 +83,21 @@ import PrivateRoute from './components/common/PrivateRoute';
 import RoleRoute from './components/common/RoleRoute';
 import InstitutionGate from './components/common/InstitutionGate';
 import {
-  PLATFORM_ROLES, SCHOOL_ADMIN_ROLES, STAFF_ROLES, STUDENT_ROLES,
+  PLATFORM_ROLES, SCHOOL_ADMIN_ROLES, LECTURER_PORTAL_ROLES, STUDENT_ROLES,
   WORKSPACE_ROLES,
 } from './utils/roleRoutes';
+
+/**
+ * Legacy /dept and /admin/department redirector — resolves via getDefaultRoute(user)
+ * so department_admin and other signed-in roles land cleanly without redirect loops.
+ */
+function DefaultRouteRedirect() {
+  const { isAuthenticated, user } = useSelector(s => s.auth);
+  if (!isAuthenticated || !user) {
+    return <Navigate to="/login" replace />;
+  }
+  return <Navigate to={getDefaultRoute(user)} replace />;
+}
 
 export default function App() {
   const dispatch = useDispatch();
@@ -106,8 +122,11 @@ export default function App() {
       {/* Public */}
       <Route element={<AuthLayout />}>
         <Route path="/login" element={<LoginPage />} />
+        <Route path="/request-access" element={<RegisterPage />} />
         <Route path="/register" element={<RegisterPage />} />
         <Route path="/register/verify/:token" element={<VerifyEmailPage />} />
+        <Route path="/invite" element={<InvitePage />} />
+        <Route path="/invite/:token" element={<InvitePage />} />
         <Route path="/register/invitation/:token" element={<AcceptInvitationPage />} />
         <Route path="/forgot-password" element={<ForgotPasswordPage />} />
         <Route path="/reset-password/:token" element={<ResetPasswordPage />} />
@@ -116,9 +135,14 @@ export default function App() {
       {/* Access denied (authenticated users reaching a page outside their role) */}
       <Route path="/forbidden" element={<ForbiddenPage />} />
 
-      {/* Institution awaiting approval / suspended / rejected (Stage 3) */}
+      {/* Institution awaiting approval / suspended / rejected + legacy /dept redirects */}
       <Route element={<PrivateRoute />}>
+        <Route path="/onboarding/pending" element={<PendingApprovalPage />} />
         <Route path="/pending-approval" element={<PendingApprovalPage />} />
+        <Route path="/dept" element={<DefaultRouteRedirect />} />
+        <Route path="/dept/*" element={<DefaultRouteRedirect />} />
+        <Route path="/admin/department" element={<DefaultRouteRedirect />} />
+        <Route path="/admin/department/*" element={<DefaultRouteRedirect />} />
       </Route>
 
       {/* Public policy documents (no auth, standalone layout) — Phase C7-E */}
@@ -135,11 +159,12 @@ export default function App() {
           {/* ── Platform Super Admin ──────────────────────────────── */}
           <Route element={<RoleRoute roles={PLATFORM_ROLES} />}>
             <Route path="/platform" element={<PlatformDashboard />} />
+            <Route path="/platform/:tab" element={<PlatformDashboard />} />
             <Route path="/platform/applications" element={<PlatformApplications />} />
             <Route path="/platform/institutions" element={<PlatformInstitutions />} />
             <Route path="/platform/users" element={<AdminUsers />} />
-            <Route path="/platform/audit-logs" element={<AdminAuditLogs />} />
-            <Route path="/platform/system-health" element={<AdminSystemHealth />} />
+            <Route path="/platform/audit-logs" element={<PlatformAuditLogs />} />
+            <Route path="/platform/system-health" element={<PlatformSystemHealth />} />
           </Route>
 
           {/* ── Stage 5: five consolidated workspaces ─────────────── */}
@@ -152,14 +177,20 @@ export default function App() {
             <Route path="/app/sessions/:tab" element={<SessionsWorkspace />} />
           </Route>
           <Route element={<RoleRoute roles={WORKSPACE_ROLES.academic} />}>
+            <Route path="/academics" element={<AcademicWorkspace />} />
+            <Route path="/academics/:tab" element={<AcademicWorkspace />} />
             <Route path="/app/academic" element={<AcademicWorkspace />} />
             <Route path="/app/academic/:tab" element={<AcademicWorkspace />} />
           </Route>
           <Route element={<RoleRoute roles={WORKSPACE_ROLES.devices} />}>
+            <Route path="/devices" element={<DevicesWorkspace />} />
+            <Route path="/devices/:tab" element={<DevicesWorkspace />} />
             <Route path="/app/devices" element={<DevicesWorkspace />} />
             <Route path="/app/devices/:tab" element={<DevicesWorkspace />} />
           </Route>
-          <Route element={<RoleRoute roles={WORKSPACE_ROLES.compliance} perm="can_manage_compliance" />}>
+          <Route element={<RoleRoute roles={WORKSPACE_ROLES.compliance} />}>
+            <Route path="/compliance" element={<ComplianceWorkspace />} />
+            <Route path="/compliance/:tab" element={<ComplianceWorkspace />} />
             <Route path="/app/compliance" element={<ComplianceWorkspace />} />
             <Route path="/app/compliance/:tab" element={<ComplianceWorkspace />} />
           </Route>
@@ -183,19 +214,19 @@ export default function App() {
             <Route path="/admin/integrations" element={<AdminIntegrations />} />
             <Route path="/admin/sync-logs" element={<AdminSyncLogs />} />
           </Route>
-          <Route element={<RoleRoute roles={SCHOOL_ADMIN_ROLES} perm="can_view_reports" />}>
+          <Route element={<RoleRoute roles={LECTURER_PORTAL_ROLES} perm="can_view_reports" />}>
             <Route path="/admin/reports" element={<AdminReports />} />
           </Route>
-          <Route element={<RoleRoute roles={SCHOOL_ADMIN_ROLES} perm="can_start_sessions" />}>
+          <Route element={<RoleRoute roles={LECTURER_PORTAL_ROLES} perm="can_start_sessions" />}>
             <Route path="/admin/sessions" element={<AdminSessions />} />
           </Route>
           <Route element={<RoleRoute roles={SCHOOL_ADMIN_ROLES} perm="can_manage_staff" />}>
             <Route path="/admin/users" element={<AdminUsers />} />
           </Route>
-          <Route element={<RoleRoute roles={SCHOOL_ADMIN_ROLES} perm="can_manage_devices" />}>
+          <Route element={<RoleRoute roles={WORKSPACE_ROLES.devices} perm="can_manage_devices" />}>
             <Route path="/admin/cameras" element={<AdminCameras />} />
           </Route>
-          <Route element={<RoleRoute roles={SCHOOL_ADMIN_ROLES} perm="can_verify_attendance" />}>
+          <Route element={<RoleRoute roles={LECTURER_PORTAL_ROLES} perm="can_verify_attendance" />}>
             <Route path="/admin/unknown-faces" element={<AdminUnknownFaces />} />
             <Route path="/admin/attendance" element={<AdminAttendanceRecords />} />
           </Route>
@@ -212,16 +243,19 @@ export default function App() {
             <Route path="/student/attendance" element={<StudentAttendance />} />
           </Route>
 
-          {/* ── Lecturer / Attendance Officer ─────────────────────── */}
-          <Route element={<RoleRoute roles={STAFF_ROLES} />}>
-            <Route path="/admin/cameras" element={<AdminCameras />} />
-            <Route path="/lecturer" element={<LecturerDashboard />} />
-            <Route path="/lecturer/sessions/:sessionId" element={<LecturerSession />} />
+          {/* ── Live Session Studio (/sessions/:id + legacy /lecturer/sessions/:sessionId) ── */}
+          <Route element={<RoleRoute roles={WORKSPACE_ROLES.sessions} />}>
+            <Route path="/sessions/:id" element={<LiveSessionStudio />} />
+            <Route path="/lecturer/sessions/:sessionId" element={<LiveSessionStudio />} />
           </Route>
-          <Route element={<RoleRoute roles={STAFF_ROLES} perm="can_start_sessions" />}>
+          {/* ── Lecturer / Attendance Officer (technical_operator strictly blocked) */}
+          <Route element={<RoleRoute roles={LECTURER_PORTAL_ROLES} />}>
+            <Route path="/lecturer" element={<LecturerDashboard />} />
+          </Route>
+          <Route element={<RoleRoute roles={LECTURER_PORTAL_ROLES} perm="can_start_sessions" />}>
             <Route path="/lecturer/sessions" element={<LecturerSessions />} />
           </Route>
-          <Route element={<RoleRoute roles={STAFF_ROLES} perm="can_verify_attendance" />}>
+          <Route element={<RoleRoute roles={LECTURER_PORTAL_ROLES} perm="can_verify_attendance" />}>
             <Route path="/lecturer/approvals" element={<LecturerApprovals />} />
           </Route>
 

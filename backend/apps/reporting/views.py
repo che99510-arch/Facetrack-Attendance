@@ -18,6 +18,7 @@ from .services import (
     student_attendance_summary, course_attendance_summary,
     department_attendance_report, institution_analytics,
     exam_eligibility_report, export_attendance_csv,
+    compliance_eligibility_overview, export_eligibility_summary_csv,
 )
 
 _CAN_VIEW_REPORTS = HasPermission.require('can_view_reports')
@@ -127,4 +128,32 @@ class ExportAttendanceCSVView(APIView):
         response = HttpResponse(csv_bytes, content_type='text/csv')
         response['Content-Disposition'] = (
             f'attachment; filename="{course.course_code}_attendance.csv"')
+        return response
+
+
+class ComplianceOverviewView(APIView):
+    """GET /api/v1/reporting/overview/ — Recharts + drill-down eligibility overview."""
+    permission_classes = [_CAN_VIEW_REPORTS]
+
+    def get(self, request):
+        institution = resolve_institution(request)
+        if not institution:
+            return Response({'detail': 'Institution required.'},
+                            status=status.HTTP_400_BAD_REQUEST)
+        return Response(compliance_eligibility_overview(institution, request.user))
+
+
+class ExportEligibilitySummaryCSVView(APIView):
+    """GET /api/v1/reporting/export/summary/ — authenticated institution eligibility CSV export."""
+    permission_classes = [_CAN_VIEW_REPORTS]
+
+    def get(self, request):
+        institution = resolve_institution(request)
+        if not institution:
+            return Response({'detail': 'Institution required.'},
+                            status=status.HTTP_400_BAD_REQUEST)
+        csv_bytes = export_eligibility_summary_csv(institution, request.user)
+        response = HttpResponse(csv_bytes, content_type='text/csv; charset=utf-8')
+        safe_code = (institution.code or 'institution').replace('/', '_')
+        response['Content-Disposition'] = f'attachment; filename="{safe_code}_eligibility_summary.csv"'
         return response

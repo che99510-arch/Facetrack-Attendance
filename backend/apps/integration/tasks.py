@@ -104,6 +104,25 @@ def sync_attendance_record(self, record_id: str):
             record.sync_status = AttendanceRecord.SyncStatus.SYNC_FAILED
             record.save(update_fields=['sync_status'])
 
+        from apps.integration.dead_letter import record_dead_letter_webhook
+        record_dead_letter_webhook(
+            institution=record.session.institution,
+            source_type='attendance_push',
+            endpoint=getattr(connection, 'base_url', ''),
+            event_type='attendance.record.push',
+            payload={
+                'attendance_record_id': str(record.id),
+                'student_code': record.student.student_id if record.student_id else (record.anonymized_label or ''),
+                'course_code': record.course.course_code if record.course_id else '',
+                'session_id': str(record.session_id),
+                'idempotency_key': idempotency_key,
+            },
+            error_message=error_msg,
+            response_code=result.get('code'),
+            connection=connection,
+            sync_log=sync_log,
+        )
+
         if sync_log.attempt_count >= 3:
             _notify_sync_failure(record, error_msg)
 
@@ -114,98 +133,117 @@ def sync_attendance_record(self, record_id: str):
 
 
 @shared_task(bind=True, queue='sync')
-def run_full_sync(self, connection_id: str):
+def run_full_sync(
+    self,
+    connection_id: str,
+    dry_run: bool = False,
+    force_override_hold: bool = False,
+    mapping_override=None,
+    max_enrollment_drop_pct=None,
+):
     """
-    Pull all academic data for one institution from its SMS.
-    Syncs: students → courses → registrations → classrooms
+    Pull all academic data for one institution from its SMS using the canonical
+    sync engine (dry-run diff, max_enrollment_drop_pct hold guard, SQLite-safe
+    batched upserts).
     """
     from apps.integration.models import SMSConnection, SyncRun
+    from apps.integration.sync_engine import execute_canonical_sync
 
     connection = SMSConnection.objects.select_related('institution').get(id=connection_id)
-    run = SyncRun.objects.create(connection=connection, run_type='full')
 
     try:
         adapter = get_adapter_for_connection(connection)
         institution = connection.institution
-        mapping = connection.field_mapping or {}
-
-        c, u = _sync_students(adapter, institution, mapping)
-        run.records_fetched += c + u
-        run.records_created += c
-        run.records_updated += u
-
-        c, u = _sync_courses(adapter, institution, mapping)
-        run.records_fetched += c + u
-        run.records_created += c
-        run.records_updated += u
-
-        c, u = _sync_registrations(adapter, institution, mapping)
-        run.records_fetched += c + u
-        run.records_created += c
-        run.records_updated += u
-
-        c, u = _sync_classrooms(adapter, institution, mapping)
-        run.records_fetched += c + u
-        run.records_created += c
-        run.records_updated += u
-
-        if getattr(adapter, 'last_error', None):
-            run.status = 'partial'
-            run.error_detail = adapter.last_error
+        res = execute_canonical_sync(
+            institution=institution,
+            adapter=adapter,
+            connection=connection,
+            dry_run=bool(dry_run),
+            force_override_hold=bool(force_override_hold),
+            mapping_override=mapping_override,
+            max_enrollment_drop_pct=max_enrollment_drop_pct,
+        )
+        if getattr(adapter, 'last_error', None) and not dry_run and res['status'] != 'held':
+            if res.get('sync_run_id'):
+                SyncRun.objects.filter(pk=res['sync_run_id']).update(
+                    status='partial', error_detail=adapter.last_error,
+                )
+            res['status'] = 'partial'
             connection.connection_status = 'error'
-        else:
-            run.status = 'success'
+        elif not dry_run and res['status'] != 'held':
             connection.connection_status = 'active'
-
-    except Exception as e:
-        run.status = 'failed'
-        run.error_detail = str(e)
-        connection.connection_status = 'error'
-        logger.error(f'Full sync failed for connection {connection_id}: {e}')
-
-    finally:
-        run.completed_at = timezone.now()
-        run.save()
         connection.last_checked_at = timezone.now()
         connection.save(update_fields=['connection_status', 'last_checked_at'])
-
-    return {
-        'status': run.status,
-        'connection_id': connection_id,
-        'created': run.records_created,
-        'updated': run.records_updated,
-    }
+        return {
+            'status': res['status'],
+            'connection_id': connection_id,
+            'dry_run': res.get('dry_run', False),
+            'hold_triggered': res.get('hold_triggered', False),
+            'hold_reason': res.get('hold_reason', ''),
+            'created': res.get('records_created', 0),
+            'updated': res.get('records_updated', 0),
+            'sync_run_id': res.get('sync_run_id'),
+            'enrollment_guard': res.get('enrollment_guard'),
+        }
+    except Exception as e:
+        connection.connection_status = 'error'
+        connection.last_checked_at = timezone.now()
+        connection.save(update_fields=['connection_status', 'last_checked_at'])
+        SyncRun.objects.create(
+            connection=connection,
+            run_type='full',
+            status='failed',
+            error_detail=str(e),
+            completed_at=timezone.now(),
+        )
+        from apps.integration.dead_letter import record_dead_letter_webhook
+        record_dead_letter_webhook(
+            institution=connection.institution,
+            source_type='sms_sync',
+            endpoint=getattr(connection, 'base_url', ''),
+            event_type='sms.full_sync',
+            payload={'connection_id': str(connection.id)},
+            error_message=str(e),
+            connection=connection,
+        )
+        logger.error(f'Full sync failed for connection {connection_id}: {e}')
+        return {'status': 'failed', 'connection_id': connection_id, 'error': str(e)}
 
 
 def _sync_students(adapter, institution, mapping=None):
     from apps.students.models import Student
     from apps.institutions.models import Department
     from apps.integration.adapter import apply_field_mapping
+    from apps.integration.batch_utils import batched_upsert
 
     items = adapter.fetch_students()
-    created, updated = 0, 0
+    dept_map = {
+        (d.name or '').strip().lower(): d.id
+        for d in Department.objects.filter(institution=institution)
+    }
+    rows = []
     for raw in items:
         s = apply_field_mapping(raw, mapping)
-        dept = None
-        if s.get('department_name'):
-            dept = Department.objects.filter(
-                institution=institution, name=s['department_name']).first()
-
-        obj, was_created = Student.objects.update_or_create(
-            institution=institution,
-            external_id=str(s.get('id', '')),
-            defaults={
-                'student_id': s.get('student_id', s.get('id', '')),
-                'first_name': s.get('first_name', ''),
-                'last_name': s.get('last_name', ''),
-                'email': s.get('email', ''),
-                'department': dept,
-            },
-        )
-        if was_created:
-            created += 1
-        else:
-            updated += 1
+        ext = str(s.get('id', ''))
+        if not ext:
+            continue
+        dept_id = dept_map.get((s.get('department_name') or '').strip().lower())
+        rows.append({
+            'institution_id': institution.id,
+            'external_id': ext,
+            'student_id': s.get('student_id', ext),
+            'first_name': s.get('first_name', ''),
+            'last_name': s.get('last_name', ''),
+            'email': s.get('email', ''),
+            'department_id': dept_id,
+        })
+    created, updated, _, _ = batched_upsert(
+        Student,
+        lookup_fields=('institution_id', 'external_id'),
+        update_fields=('student_id', 'first_name', 'last_name', 'email', 'department_id'),
+        rows=rows,
+        count_unchanged_as_updated=True,
+    )
     return created, updated
 
 
@@ -213,30 +251,36 @@ def _sync_courses(adapter, institution, mapping=None):
     from apps.courses.models import Course
     from apps.institutions.models import Department
     from apps.integration.adapter import apply_field_mapping
+    from apps.integration.batch_utils import batched_upsert
 
     items = adapter.fetch_courses()
-    created, updated = 0, 0
+    dept_map = {
+        (d.name or '').strip().lower(): d.id
+        for d in Department.objects.filter(institution=institution)
+    }
+    rows = []
     for raw in items:
         c = apply_field_mapping(raw, mapping)
-        dept = None
-        if c.get('department_name'):
-            dept = Department.objects.filter(
-                institution=institution, name=c['department_name']).first()
-
-        obj, was_created = Course.objects.update_or_create(
-            institution=institution,
-            external_id=str(c.get('id', '')),
-            defaults={
-                'course_code': c.get('course_code', ''),
-                'course_title': c.get('title', c.get('course_title', '')),
-                'department': dept,
-                'credits': c.get('credits', 3),
-            },
-        )
-        if was_created:
-            created += 1
-        else:
-            updated += 1
+        ext = str(c.get('id', ''))
+        code = c.get('course_code', '')
+        if not ext and not code:
+            continue
+        dept_id = dept_map.get((c.get('department_name') or '').strip().lower())
+        rows.append({
+            'institution_id': institution.id,
+            'external_id': ext or code,
+            'course_code': code,
+            'course_title': c.get('title', c.get('course_title', '')),
+            'department_id': dept_id,
+            'credits': int(c.get('credits', 3) or 3),
+        })
+    created, updated, _, _ = batched_upsert(
+        Course,
+        lookup_fields=('institution_id', 'external_id'),
+        update_fields=('course_code', 'course_title', 'department_id', 'credits'),
+        rows=rows,
+        count_unchanged_as_updated=True,
+    )
     return created, updated
 
 
@@ -244,53 +288,83 @@ def _sync_registrations(adapter, institution, mapping=None):
     from apps.courses.models import CourseRegistration, Course
     from apps.students.models import Student
     from apps.integration.adapter import apply_field_mapping
+    from apps.integration.batch_utils import batched_upsert
 
     items = adapter.fetch_course_registrations()
-    created, updated = 0, 0
+    stu_map = {
+        s.external_id: s.id
+        for s in Student.objects.filter(institution=institution) if s.external_id
+    }
+    crs_map = {
+        c.external_id: c.id
+        for c in Course.objects.filter(institution=institution) if c.external_id
+    }
+    rows = []
+    seen = set()
     for raw in items:
         r = apply_field_mapping(raw, mapping)
-        student = Student.objects.filter(
-            institution=institution, external_id=str(r.get('student_id', ''))).first()
-        course = Course.objects.filter(
-            institution=institution, external_id=str(r.get('course_id', ''))).first()
-        if not student or not course:
+        sid = stu_map.get(str(r.get('student_id', '')))
+        cid = crs_map.get(str(r.get('course_id', '')))
+        sem = r.get('semester', '')
+        yr = r.get('academic_year', '')
+        if not sid or not cid:
             continue
-        obj, was_created = CourseRegistration.objects.get_or_create(
-            institution=institution,
-            student=student,
-            course=course,
-            semester=r.get('semester', ''),
-            academic_year=r.get('academic_year', ''),
-            defaults={'external_id': str(r.get('id', ''))},
-        )
-        if was_created:
-            created += 1
-        else:
-            updated += 1
+        key = (sid, cid, sem, yr)
+        if key in seen:
+            continue
+        seen.add(key)
+        rows.append({
+            'institution_id': institution.id,
+            'student_id': sid,
+            'course_id': cid,
+            'semester': sem,
+            'academic_year': yr,
+            'external_id': str(r.get('id', '')),
+        })
+    # Pre-count existing so idempotent re-runs report updated instead of 0 (keeps test_integration contract exact).
+    if not rows:
+        return 0, 0
+    existing_count = CourseRegistration.objects.filter(institution=institution).count()
+    before_ids = set(
+        CourseRegistration.objects.filter(institution=institution).values_list('id', flat=True)
+    )
+    created, updated, created_pks, updated_pks = batched_upsert(
+        CourseRegistration,
+        lookup_fields=('student_id', 'course_id', 'semester', 'academic_year'),
+        update_fields=('external_id',),
+        rows=rows,
+        count_unchanged_as_updated=True,
+    )
     return created, updated
 
 
 def _sync_classrooms(adapter, institution, mapping=None):
     from apps.sessions.models import Classroom
     from apps.integration.adapter import apply_field_mapping
+    from apps.integration.batch_utils import batched_upsert
 
     items = adapter.fetch_classrooms()
-    created, updated = 0, 0
+    rows = []
     for raw in items:
         c = apply_field_mapping(raw, mapping)
-        obj, was_created = Classroom.objects.update_or_create(
-            institution=institution,
-            external_id=str(c.get('id', '')),
-            defaults={
-                'code': c.get('code', ''),
-                'name': c.get('name', ''),
-                'capacity': c.get('capacity', 0),
-            },
-        )
-        if was_created:
-            created += 1
-        else:
-            updated += 1
+        ext = str(c.get('id', ''))
+        code = c.get('code', '')
+        if not ext and not code:
+            continue
+        rows.append({
+            'institution_id': institution.id,
+            'external_id': ext or code,
+            'code': code,
+            'name': c.get('name', ''),
+            'capacity': int(c.get('capacity', 0) or 0),
+        })
+    created, updated, _, _ = batched_upsert(
+        Classroom,
+        lookup_fields=('institution_id', 'external_id'),
+        update_fields=('code', 'name', 'capacity'),
+        rows=rows,
+        count_unchanged_as_updated=True,
+    )
     return created, updated
 
 

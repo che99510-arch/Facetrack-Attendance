@@ -67,3 +67,60 @@ class AttendanceOverride(models.Model):
     def __str__(self):
         return (f'Override {self.student_id} in {self.session_id}: '
                 f'{self.previous_status}→{self.updated_status}')
+
+
+class SessionReceipt(models.Model):
+    """
+    Immutable, cryptographically hashed session attendance receipt.
+
+    Issued on session finalization (version 1) and re-versioned whenever a
+    manual attendance override modifies any record in that session, keeping
+    a full ``supersedes_receipt`` chain and canonical JSON SHA-256 hash.
+    """
+    class ReceiptType(models.TextChoices):
+        SESSION_FINALIZATION = 'session_finalization', 'Session Finalization'
+        OVERRIDE_REVISION = 'override_revision', 'Override Revision'
+
+    id = models.UUIDField(primary_key=True, default=uuid.uuid4, editable=False)
+    institution = models.ForeignKey(
+        'institutions.Institution', on_delete=models.CASCADE,
+        related_name='session_receipts', db_index=True)
+    session = models.ForeignKey(
+        'attendance_sessions.AttendanceSession', on_delete=models.CASCADE,
+        related_name='receipts', db_index=True)
+    receipt_number = models.CharField(max_length=64, unique=True)
+    receipt_type = models.CharField(
+        max_length=30, choices=ReceiptType.choices,
+        default=ReceiptType.SESSION_FINALIZATION)
+    version = models.PositiveIntegerField(default=1)
+    supersedes_receipt = models.ForeignKey(
+        'self', on_delete=models.SET_NULL, null=True, blank=True,
+        related_name='superseded_by')
+    canonical_payload = models.JSONField(default=dict, blank=True)
+    canonical_hash = models.CharField(max_length=64)
+    signature = models.CharField(max_length=256, blank=True, default='')
+    signature_algorithm = models.CharField(max_length=32, blank=True, default='HMAC-SHA256')
+    signing_key_id = models.CharField(
+        max_length=64, blank=True, default='',
+        help_text='Non-secret fingerprint of the HMAC or Ed25519 signing key')
+    public_key_pem = models.TextField(
+        blank=True, default='',
+        help_text='Ed25519 public key PEM for independent verification (no private key material)')
+    is_current = models.BooleanField(default=True)
+    issued_by = models.ForeignKey(
+        User, on_delete=models.SET_NULL, null=True, blank=True,
+        related_name='issued_session_receipts')
+    reason = models.TextField(blank=True, default='')
+    created_at = models.DateTimeField(auto_now_add=True)
+
+    class Meta:
+        db_table = 'session_receipts'
+        ordering = ['-version', '-created_at']
+        indexes = [
+            models.Index(fields=['session', 'version']),
+            models.Index(fields=['institution', 'created_at']),
+            models.Index(fields=['receipt_number']),
+        ]
+
+    def __str__(self):
+        return f'Receipt {self.receipt_number} v{self.version} ({self.receipt_type})'

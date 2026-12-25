@@ -51,6 +51,85 @@ logger = logging.getLogger('facetrack')
 
 ONBOARDING_STEPS = ['connection', 'sync', 'enrollment', 'policy', 'ready']
 FRONTEND_URL = getattr(settings, 'FRONTEND_URL', 'http://localhost:3000')
+VERIFICATION_RESEND_COOLDOWN_SECONDS = getattr(
+    settings, 'VERIFICATION_RESEND_COOLDOWN_SECONDS', 60
+)
+
+
+def _lifecycle_stage(institution) -> str:
+    """Human/API-readable onboarding stage for an institution."""
+    if institution is None:
+        return ''
+    if institution.status in (Institution.Status.INTAKE,
+                              Institution.Status.PENDING_VERIFICATION):
+        return 'PENDING_EMAIL'
+    return institution.status.upper()
+
+
+def _normalize_activation_target(raw: str) -> str:
+    val = (raw or 'trial_active').strip().lower()
+    if val in ('active', 'ACTIVE'):
+        return Institution.Status.ACTIVE
+    return Institution.Status.TRIAL_ACTIVE
+
+
+def _activate_institution_via_invite(institution, proof_code, applicant=None, request=None):
+    """
+    Activate an institution immediately via a consumed single-use hashed invite code.
+    Grants either TRIAL_ACTIVE (30-day trial) or ACTIVE depending on proof_code.activation_target.
+    """
+    target_status = _normalize_activation_target(proof_code.activation_target)
+    now = timezone.now()
+
+    institution.status = target_status
+    institution.verified_at = institution.verified_at or now
+    institution.verification_token = ''
+    if target_status == Institution.Status.TRIAL_ACTIVE:
+        institution.trial_ends_at = now + timedelta(days=30)
+    else:
+        institution.trial_ends_at = None
+    institution.save(update_fields=[
+        'status', 'verified_at', 'verification_token', 'trial_ends_at', 'updated_at'
+    ])
+
+    User.objects.filter(institution=institution, role='school_admin').update(is_verified=True)
+
+    application, _ = InstitutionApplication.objects.get_or_create(
+        institution=institution,
+        defaults={
+            'applicant': applicant,
+            'applicant_email': (applicant.email if applicant else institution.contact_email),
+            'status': (InstitutionApplication.Status.TRIAL_ACTIVE
+                       if target_status == Institution.Status.TRIAL_ACTIVE
+                       else InstitutionApplication.Status.APPROVED),
+        },
+    )
+    application.proof_method = InstitutionApplication.ProofMethod.REFERRAL_CODE
+    # Store only a truncated hash prefix — never the raw invite code.
+    application.referral_code_used = f'invite:{proof_code.code_hash[:12]}'
+    application.proof_verified_at = now
+    application.reviewed_by = proof_code.created_by
+    application.reviewed_at = now
+    application.rejection_reason = ''
+    if target_status == Institution.Status.TRIAL_ACTIVE:
+        application.status = InstitutionApplication.Status.TRIAL_ACTIVE
+        application.trial_ends_at = institution.trial_ends_at
+    else:
+        application.status = InstitutionApplication.Status.APPROVED
+        application.trial_ends_at = None
+    application.save(update_fields=[
+        'proof_method', 'referral_code_used', 'proof_verified_at',
+        'reviewed_by', 'reviewed_at', 'rejection_reason', 'status',
+        'trial_ends_at', 'updated_at',
+    ])
+
+    AuditService.log(
+        user=applicant, action='INSTITUTION_ACTIVATED_VIA_INVITE',
+        resource_type='institution', resource_id=str(institution.id),
+        request=request,
+        extra_data={'target_status': target_status, 'proof_code_id': str(proof_code.id)},
+    )
+    return institution
 
 #: Email domains that are never accepted as proof of institutional identity.
 FREE_EMAIL_DOMAINS = {
@@ -111,12 +190,18 @@ def _notify_institution_admins(institution, subject, template, context):
 
 class InstitutionRegisterView(APIView):
     """
-    Public intake endpoint — any visitor can apply to register an institution.
+    Public two-track onboarding intake endpoint.
 
-    Creates an institution in ``intake`` state plus the applicant's
-    ``school_admin`` account, an ``InstitutionApplication`` row and sends the
-    email-verification link. The institution is NOT operational until a
-    platform admin approves it and starts the trial.
+    Track 1 — Standard Request Access (no ``invite_code``):
+      Creates an institution in ``intake`` (``PENDING_EMAIL``) + ``school_admin``
+      account + ``InstitutionApplication`` and sends the email-verification link.
+      After verification it moves to ``PENDING_APPROVAL`` until a platform admin
+      approves it and activates the trial.
+
+    Track 2 — Single-Use Invite Code (``invite_code`` supplied):
+      Validates and atomically consumes a hashed single-use ``ProofCode`` created
+      by a platform admin, then activates the institution directly into
+      ``TRIAL_ACTIVE`` (30-day trial) or ``ACTIVE`` according to the invite code.
     """
     permission_classes = [AllowAny]
     throttle_scope = 'register'
@@ -126,7 +211,78 @@ class InstitutionRegisterView(APIView):
         serializer = InstitutionRegistrationSerializer(data=request.data)
         serializer.is_valid(raise_exception=True)
         data = serializer.validated_data
+        raw_invite = (data.get('invite_code') or '').strip()
 
+        proof_code = None
+        if raw_invite:
+            with transaction.atomic():
+                proof_code = (ProofCode.objects
+                              .select_for_update()
+                              .filter(code_hash=_hash(raw_invite))
+                              .first())
+                if proof_code is None or not proof_code.is_single_use_available:
+                    return Response(
+                        {'invite_code': 'Invalid, expired, or already used invite code.'},
+                        status=status.HTTP_400_BAD_REQUEST,
+                    )
+
+                institution = Institution.objects.create(
+                    name=data['institution_name'],
+                    code=data['institution_code'].upper(),
+                    contact_email=data['email'],
+                    status=Institution.Status.INTAKE,
+                )
+                InstitutionSettings.objects.create(institution=institution)
+
+                base_username = data.get('username') or data['email'].split('@')[0]
+                username = base_username
+                n = 1
+                while User.objects.filter(username=username).exists():
+                    username = f'{base_username}{n}'
+                    n += 1
+
+                admin = User.objects.create_user(
+                    email=data['email'],
+                    username=username,
+                    password=data['password'],
+                    first_name=data.get('first_name', ''),
+                    last_name=data.get('last_name', ''),
+                    role='school_admin',
+                    institution=institution,
+                    is_verified=True,
+                )
+                InstitutionMembership.objects.create(
+                    user=admin, institution=institution,
+                    role='school_admin', is_default=True,
+                )
+                proof_code.consume()
+                _activate_institution_via_invite(
+                    institution, proof_code, applicant=admin, request=request
+                )
+
+            logger.info(
+                'Institution activated via single-use invite: %s (%s) -> %s',
+                institution.name, institution.code, institution.status,
+            )
+            return Response({
+                'message': (
+                    'Invite code accepted. Your institution is active and ready to use.'
+                ),
+                'institution_id': str(institution.id),
+                'institution_code': institution.code,
+                'institution_name': institution.name,
+                'email': admin.email,
+                'status': institution.status,
+                'lifecycle_stage': _lifecycle_stage(institution),
+                'track': 'invite',
+                'is_operational': institution.is_operational,
+                'requires_email_verification': False,
+                'trial_ends_at': (institution.trial_ends_at.isoformat()
+                                  if institution.trial_ends_at else None),
+                'login_url': f'{FRONTEND_URL}/login',
+            }, status=status.HTTP_201_CREATED)
+
+        # ── Track 1: Standard Request Access (PENDING_EMAIL → verify → PENDING_APPROVAL) ──
         with transaction.atomic():
             institution = Institution.objects.create(
                 name=data['institution_name'],
@@ -137,9 +293,16 @@ class InstitutionRegisterView(APIView):
             InstitutionSettings.objects.create(institution=institution)
             token = institution.generate_verification_token()
 
+            base_username = data.get('username') or data['email'].split('@')[0]
+            username = base_username
+            n = 1
+            while User.objects.filter(username=username).exists():
+                username = f'{base_username}{n}'
+                n += 1
+
             admin = User.objects.create_user(
                 email=data['email'],
-                username=data.get('username') or data['email'].split('@')[0],
+                username=username,
                 password=data['password'],
                 first_name=data.get('first_name', ''),
                 last_name=data.get('last_name', ''),
@@ -169,48 +332,102 @@ class InstitutionRegisterView(APIView):
         logger.info('Institution application: %s (%s)', institution.name, institution.code)
         return Response({
             'message': (
-                'Application received. Please check your email to verify your '
-                'address. A platform administrator will review your application.'
+                'Application received (status: PENDING_EMAIL). Please check your '
+                'email to verify your address. After verification a platform '
+                'administrator will review your application.'
             ),
             'institution_id': str(institution.id),
+            'institution_code': institution.code,
+            'institution_name': institution.name,
             'email': admin.email,
             'status': institution.status,
+            'lifecycle_stage': 'PENDING_EMAIL',
+            'track': 'approval',
+            'is_operational': False,
+            'requires_email_verification': True,
+            'pending_url': f'{FRONTEND_URL}/onboarding/pending',
         }, status=status.HTTP_201_CREATED)
 
 
 class EmailVerificationView(APIView):
     """
-    Verify the applicant's email address. Does NOT start a trial — the
-    institution moves from ``intake`` to ``pending_approval``.
+    Verify the applicant's email address.
+
+    - Without an ``invite_code`` (Track 1): moves ``intake`` (PENDING_EMAIL) to
+      ``pending_approval`` (does NOT start a trial).
+    - With a valid single-use hashed ``invite_code`` (Track 2): marks email
+      verified AND activates the institution directly into ``TRIAL_ACTIVE`` or
+      ``ACTIVE`` according to the invite code.
     """
     permission_classes = [AllowAny]
     throttle_scope = 'verify'
 
-    def get(self, request, token):
-        institution = (Institution.objects
-                       .filter(verification_token=token,
-                               status=Institution.Status.INTAKE)
-                       .first())
-        if institution is None:
-            return Response(
-                {'detail': 'Invalid or expired verification link.'},
-                status=status.HTTP_400_BAD_REQUEST,
-            )
+    def _verify(self, request, token, raw_invite=''):
+        raw_invite = (raw_invite or '').strip()
+        with transaction.atomic():
+            institution = (Institution.objects
+                           .select_for_update()
+                           .filter(verification_token=token,
+                                   status=Institution.Status.INTAKE)
+                           .first())
+            if institution is None:
+                return Response(
+                    {'detail': 'Invalid or expired verification link.'},
+                    status=status.HTTP_400_BAD_REQUEST,
+                )
 
-        institution.verify_email()
+            if raw_invite:
+                proof_code = (ProofCode.objects
+                              .select_for_update()
+                              .filter(code_hash=_hash(raw_invite))
+                              .first())
+                if proof_code is None or not proof_code.is_single_use_available:
+                    return Response(
+                        {'invite_code': 'Invalid, expired, or already used invite code.'},
+                        status=status.HTTP_400_BAD_REQUEST,
+                    )
+                applicant = (User.objects
+                             .filter(institution=institution, role='school_admin')
+                             .first())
+                proof_code.consume()
+                _activate_institution_via_invite(
+                    institution, proof_code, applicant=applicant, request=request
+                )
+                AuditService.log(
+                    user=None, action='INSTITUTION_EMAIL_VERIFIED',
+                    resource_type='institution', resource_id=str(institution.id),
+                    request=request)
+                return Response({
+                    'message': (
+                        'Email verified and single-use invite code accepted. '
+                        'Your institution is now active.'
+                    ),
+                    'institution_id': str(institution.id),
+                    'institution_code': institution.code,
+                    'institution_name': institution.name,
+                    'status': institution.status,
+                    'lifecycle_stage': _lifecycle_stage(institution),
+                    'track': 'invite',
+                    'is_operational': institution.is_operational,
+                    'trial_ends_at': (institution.trial_ends_at.isoformat()
+                                      if institution.trial_ends_at else None),
+                    'login_url': f'{FRONTEND_URL}/login',
+                })
 
-        User.objects.filter(institution=institution,
-                            role='school_admin').update(is_verified=True)
+            institution.verify_email()
 
-        application = getattr(institution, 'application', None)
-        if application is not None:
-            application.status = InstitutionApplication.Status.PENDING_APPROVAL
-            application.save(update_fields=['status', 'updated_at'])
+            User.objects.filter(institution=institution,
+                                role='school_admin').update(is_verified=True)
 
-        AuditService.log(
-            user=None, action='INSTITUTION_EMAIL_VERIFIED',
-            resource_type='institution', resource_id=str(institution.id),
-            request=request)
+            application = getattr(institution, 'application', None)
+            if application is not None:
+                application.status = InstitutionApplication.Status.PENDING_APPROVAL
+                application.save(update_fields=['status', 'updated_at'])
+
+            AuditService.log(
+                user=None, action='INSTITUTION_EMAIL_VERIFIED',
+                resource_type='institution', resource_id=str(institution.id),
+                request=request)
 
         logger.info('Institution email verified: %s', institution.name)
         return Response({
@@ -220,8 +437,162 @@ class EmailVerificationView(APIView):
             ),
             'institution_id': str(institution.id),
             'institution_code': institution.code,
+            'institution_name': institution.name,
             'status': institution.status,
+            'lifecycle_stage': 'PENDING_APPROVAL',
+            'track': 'approval',
+            'is_operational': False,
+            'pending_url': f'{FRONTEND_URL}/onboarding/pending',
             'login_url': f'{FRONTEND_URL}/login',
+        })
+
+    def get(self, request, token):
+        return self._verify(request, token, request.query_params.get('invite_code', ''))
+
+    def post(self, request, token):
+        return self._verify(request, token, request.data.get('invite_code', ''))
+
+
+class ResendVerificationView(APIView):
+    """
+    POST /api/v1/register/resend-verification/  { email } — non-enumerating.
+
+    Always returns 200 with the same message regardless of whether the email
+    belongs to an unverified, verified, or non-existent account.
+    """
+    permission_classes = [AllowAny]
+    throttle_scope = 'password_reset'
+
+    def post(self, request):
+        email = (request.data.get('email') or '').strip().lower()
+        generic_msg = (
+            'If a pending application exists for that email address, a new '
+            'verification link has been sent. Check your inbox and spam folder.'
+        )
+        if email:
+            institution = (Institution.objects
+                           .filter(contact_email__iexact=email,
+                                   status=Institution.Status.INTAKE)
+                           .first())
+            if institution is not None:
+                recently_updated = (
+                    institution.updated_at
+                    and (timezone.now() - institution.updated_at).total_seconds()
+                    < VERIFICATION_RESEND_COOLDOWN_SECONDS
+                )
+                if not recently_updated:
+                    admin = (User.objects
+                             .filter(institution=institution,
+                                     role='school_admin', is_active=True)
+                             .first())
+                    if admin is not None:
+                        token = institution.generate_verification_token()
+                        verify_url = f'{FRONTEND_URL}/register/verify/{token}/'
+                        _send_verification_email(admin, institution, verify_url)
+        return Response({'message': generic_msg}, status=status.HTTP_200_OK)
+
+
+class InviteCodeDetailView(APIView):
+    """
+    GET /api/v1/register/invite-codes/<code>/ — validate a hashed single-use invite code.
+    Returns non-enumerating 404 for nonexistent, expired, revoked, or already used codes.
+    """
+    permission_classes = [AllowAny]
+    throttle_scope = 'invitation'
+
+    def get(self, request, code):
+        raw = (code or '').strip()
+        if not raw:
+            return Response(
+                {'valid': False, 'detail': 'This invite code is invalid, expired, or has already been used.'},
+                status=status.HTTP_404_NOT_FOUND,
+            )
+        proof = ProofCode.objects.filter(code_hash=_hash(raw)).first()
+        if proof is None or not proof.is_single_use_available:
+            return Response(
+                {'valid': False, 'detail': 'This invite code is invalid, expired, or has already been used.'},
+                status=status.HTTP_404_NOT_FOUND,
+            )
+        return Response({
+            'valid': True,
+            'institution_hint': proof.institution_hint,
+            'activation_target': _normalize_activation_target(proof.activation_target),
+            'expires_at': proof.expires_at,
+            'remaining_uses': 1,
+        })
+
+
+class InviteCodeRedeemView(APIView):
+    """
+    POST /api/v1/register/invite-codes/redeem/  { invite_code }
+
+    Allows an authenticated ``school_admin`` whose institution is currently
+    awaiting email verification / approval to redeem a hashed single-use invite
+    code and activate their institution directly into ``TRIAL_ACTIVE`` or ``ACTIVE``.
+    """
+    permission_classes = [IsAuthenticated]
+    throttle_scope = 'verify'
+
+    def post(self, request):
+        user = request.user
+        if user.role != 'school_admin' or not user.institution_id:
+            return Response(
+                {'detail': 'Only a School Admin with an institution can redeem an institution invite code.'},
+                status=status.HTTP_403_FORBIDDEN,
+            )
+        raw_invite = (request.data.get('invite_code') or request.data.get('code') or '').strip()
+        if not raw_invite:
+            return Response(
+                {'invite_code': 'An invite code is required.'},
+                status=status.HTTP_400_BAD_REQUEST,
+            )
+
+        with transaction.atomic():
+            institution = Institution.objects.select_for_update().get(pk=user.institution_id)
+            if institution.status in Institution.OPERATIONAL_STATUSES:
+                return Response(
+                    {'detail': 'Your institution is already active.'},
+                    status=status.HTTP_400_BAD_REQUEST,
+                )
+            if institution.status in (Institution.Status.SUSPENDED,
+                                      Institution.Status.ARCHIVED):
+                return Response(
+                    {'detail': 'This institution is locked and cannot redeem an invite code.'},
+                    status=status.HTTP_400_BAD_REQUEST,
+                )
+            proof_code = (ProofCode.objects
+                          .select_for_update()
+                          .filter(code_hash=_hash(raw_invite))
+                          .first())
+            if proof_code is None or not proof_code.is_single_use_available:
+                return Response(
+                    {'invite_code': 'Invalid, expired, or already used invite code.'},
+                    status=status.HTTP_400_BAD_REQUEST,
+                )
+            proof_code.consume()
+            _activate_institution_via_invite(
+                institution, proof_code, applicant=user, request=request
+            )
+
+        application = getattr(institution, 'application', None)
+        return Response({
+            'message': 'Invite code redeemed. Your institution is now active.',
+            'status': institution.status,
+            'lifecycle_stage': _lifecycle_stage(institution),
+            'is_operational': institution.is_operational,
+            'trial_ends_at': (institution.trial_ends_at.isoformat()
+                              if institution.trial_ends_at else None),
+            'application': {
+                'institution_id': str(institution.id),
+                'institution_name': institution.name,
+                'institution_code': institution.code,
+                'status': institution.status,
+                'lifecycle_stage': _lifecycle_stage(institution),
+                'is_operational': institution.is_operational,
+                'application_status': application.status if application else None,
+                'trial_ends_at': (institution.trial_ends_at.isoformat()
+                                  if institution.trial_ends_at else None),
+            },
         })
 
 
@@ -341,12 +712,23 @@ class ApplicationStatusView(APIView):
             return Response({'detail': 'No institution context.'},
                             status=status.HTTP_400_BAD_REQUEST)
         application = getattr(institution, 'application', None)
+        used_invite = bool(
+            application and (application.referral_code_used or '').startswith('invite:')
+        )
         return Response({
             'institution_id': str(institution.id),
             'institution_name': institution.name,
             'institution_code': institution.code,
+            'contact_email': institution.contact_email,
             'status': institution.status,
+            'lifecycle_stage': _lifecycle_stage(institution),
+            'track': 'invite' if used_invite else 'approval',
             'is_operational': institution.is_operational,
+            'can_redeem_invite': (
+                not institution.is_operational
+                and institution.status not in (Institution.Status.SUSPENDED,
+                                               Institution.Status.ARCHIVED)
+            ),
             'application_status': application.status if application else None,
             'proof_method': application.proof_method if application else '',
             'email_verified': institution.verified_at is not None,
@@ -371,8 +753,21 @@ class ApplicationListView(APIView):
         status_filter = request.query_params.get('status')
         if status_filter:
             qs = qs.filter(status=status_filter)
+        all_apps = InstitutionApplication.objects.all()
+        summary = {
+            'total': all_apps.count(),
+            'pending': all_apps.filter(status__in=[
+                InstitutionApplication.Status.SUBMITTED,
+                InstitutionApplication.Status.PENDING_APPROVAL,
+                InstitutionApplication.Status.PROOF_VERIFIED,
+            ]).count(),
+            'approved': all_apps.filter(status=InstitutionApplication.Status.APPROVED).count(),
+            'trial_active': all_apps.filter(status=InstitutionApplication.Status.TRIAL_ACTIVE).count(),
+            'rejected': all_apps.filter(status=InstitutionApplication.Status.REJECTED).count(),
+        }
         return Response({
             'count': qs.count(),
+            'summary': summary,
             'results': [_application_payload(a) for a in qs],
         })
 
@@ -551,11 +946,14 @@ class ProofCodeListCreateView(APIView):
                 'id': str(c.id),
                 'label': c.label,
                 'institution_hint': c.institution_hint,
+                'activation_target': c.activation_target,
                 'expires_at': c.expires_at,
                 'max_uses': c.max_uses,
                 'uses': c.uses,
                 'is_valid': c.is_valid,
+                'is_single_use_available': c.is_single_use_available,
                 'revoked_at': c.revoked_at,
+                'created_by': c.created_by.email if c.created_by else None,
                 'created_at': c.created_at,
             } for c in codes],
         })
@@ -567,12 +965,17 @@ class ProofCodeListCreateView(APIView):
         label = (request.data.get('label') or '').strip()[:200]
         institution_hint = (request.data.get('institution_hint') or '').strip()[:200]
         expires_hours = int(request.data.get('expires_hours') or 72)
-        max_uses = int(request.data.get('max_uses') or 1)
+        single_use = request.data.get('single_use', True)
+        max_uses = 1 if single_use else int(request.data.get('max_uses') or 1)
+        activation_target = _normalize_activation_target(
+            request.data.get('activation_target')
+        )
         raw = secrets.token_urlsafe(18)
         proof = ProofCode.objects.create(
             code_hash=_hash(raw),
             label=label,
             institution_hint=institution_hint,
+            activation_target=activation_target,
             expires_at=timezone.now() + timedelta(hours=expires_hours),
             max_uses=max(1, min(max_uses, 50)),
             created_by=request.user,
@@ -580,16 +983,48 @@ class ProofCodeListCreateView(APIView):
         AuditService.log(
             user=request.user, action='PROOF_CODE_CREATED',
             resource_type='proof_code', resource_id=str(proof.id),
-            request=request)
+            request=request,
+            extra_data={'activation_target': activation_target, 'max_uses': proof.max_uses})
         # The raw code is shown exactly once — only its hash is stored.
         return Response({
             'id': str(proof.id),
             'code': raw,
             'label': proof.label,
             'institution_hint': proof.institution_hint,
+            'activation_target': proof.activation_target,
             'expires_at': proof.expires_at,
             'max_uses': proof.max_uses,
+            'invite_url': f'{FRONTEND_URL}/invite/{raw}',
         }, status=status.HTTP_201_CREATED)
+
+
+class ProofCodeRevokeView(APIView):
+    """POST /api/v1/register/proof-codes/<pk>/revoke/ — revoke an active hashed invite code."""
+    permission_classes = [IsAuthenticated]
+
+    def post(self, request, pk):
+        if request.user.role != 'super_admin':
+            return Response({'detail': 'Platform Super Admin access required.'},
+                            status=status.HTTP_403_FORBIDDEN)
+        proof = ProofCode.objects.filter(pk=pk).first()
+        if proof is None:
+            return Response({'detail': 'Referral code not found.'},
+                            status=status.HTTP_404_NOT_FOUND)
+        if proof.revoked_at is not None:
+            return Response({'detail': 'Referral code is already revoked.'},
+                            status=status.HTTP_400_BAD_REQUEST)
+        proof.revoked_at = timezone.now()
+        proof.save(update_fields=['revoked_at'])
+        AuditService.log(
+            user=request.user, action='PROOF_CODE_REVOKED',
+            resource_type='proof_code', resource_id=str(proof.id),
+            request=request, extra_data={'label': proof.label})
+        return Response({
+            'id': str(proof.id),
+            'label': proof.label,
+            'revoked_at': proof.revoked_at,
+            'is_valid': False,
+        })
 
 
 # ── Track B: invitation-only staff membership ───────────────────────────────
@@ -679,6 +1114,7 @@ class InvitationListCreateView(APIView):
         _send_invitation_email(invitation, accept_url)
         payload = _invitation_payload(invitation)
         payload['accept_url'] = accept_url
+        payload['invite_url'] = f'{FRONTEND_URL}/invite/{raw_token}'
         return Response(payload, status=status.HTTP_201_CREATED)
 
 
@@ -871,6 +1307,9 @@ class OnboardingStatusView(APIView):
         current_idx = (ONBOARDING_STEPS.index(institution.onboarding_step)
                        if institution.onboarding_step in ONBOARDING_STEPS else 0)
 
+        from apps.integration.setup_status import build_db_verified_setup_status
+        db_status = build_db_verified_setup_status(institution)
+
         return Response({
             'institution_id': str(institution.id),
             'institution_name': institution.name,
@@ -883,6 +1322,13 @@ class OnboardingStatusView(APIView):
             'is_trial': institution.is_trial_active,
             'trial_ends_at': (institution.trial_ends_at.isoformat()
                               if institution.trial_ends_at else None),
+            # Phase 3: 5 DB-verified setup steps (additive, backwards-compatible)
+            'db_verified': db_status['db_verified'],
+            'verified_steps': db_status['verified_steps'],
+            'verified_count': db_status['verified_count'],
+            'verified_complete': db_status['verified_complete'],
+            'next_unverified_step': db_status['next_unverified_step'],
+            'canonical_counts': db_status['canonical_counts'],
         })
 
     def patch(self, request):

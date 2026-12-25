@@ -21,6 +21,7 @@ class BiometricConsentView(APIView):
 
     def get(self, request, student_id):
         from apps.students.models import Student
+        from .consent_policy import CURRENT_VERSION
         student = scope_to_department(
             get_institution_queryset(request.user, Student), request.user
         ).filter(pk=student_id).first()
@@ -28,15 +29,26 @@ class BiometricConsentView(APIView):
             return Response({'detail': 'Student not found.'},
                             status=status.HTTP_404_NOT_FOUND)
         consent, _ = BiometricConsent.objects.get_or_create(student=student)
+        template_count = FaceEmbedding.objects.filter(student=student).count()
         return Response({
             'student_id': str(student.id),
+            'student_identifier': student.student_id,
+            'full_name': student.full_name,
             'consent_state': consent.state,
             'granted_at': consent.granted_at,
             'withdrawn_at': consent.withdrawn_at,
+            'policy_version': consent.policy_version,
+            'is_current_policy': bool(consent.policy_version and consent.policy_version == CURRENT_VERSION),
+            'current_policy_version': CURRENT_VERSION,
+            'recorded_by': getattr(consent.recorded_by, 'email', None),
+            'scope': consent.scope,
+            'has_face_template': template_count > 0,
+            'template_count': template_count,
         })
 
     def post(self, request, student_id):
         from apps.students.models import Student
+        from .consent_policy import CURRENT_VERSION
         student = scope_to_department(
             get_institution_queryset(request.user, Student), request.user
         ).filter(pk=student_id).first()
@@ -49,13 +61,29 @@ class BiometricConsentView(APIView):
                             status=status.HTTP_400_BAD_REQUEST)
         consent, _ = BiometricConsent.objects.get_or_create(student=student)
         if action == 'grant':
-            consent.grant(recorded_by=request.user)
-            return Response({'status': 'granted', 'student_id': str(student.id)})
+            policy_version = (request.data.get('policy_version') or CURRENT_VERSION).strip()
+            consent.grant(recorded_by=request.user, policy_version=policy_version)
+            return Response({
+                'status': 'granted',
+                'student_id': str(student.id),
+                'consent_state': consent.state,
+                'policy_version': consent.policy_version,
+                'granted_at': consent.granted_at,
+            })
         else:
             consent.withdraw(recorded_by=request.user)
-            return Response({'status': 'withdrawn',
-                             'embeddings_deleted': True,
-                             'student_id': str(student.id)})
+            receipt = student.deletion_receipts.order_by('-created_at').first()
+            return Response({
+                'status': 'withdrawn',
+                'consent_state': consent.state,
+                'embeddings_deleted': True,
+                'student_id': str(student.id),
+                'withdrawn_at': consent.withdrawn_at,
+                'receipt_number': receipt.receipt_number if receipt else None,
+                'anonymized_historical_totals': (
+                    receipt.anonymized_historical_totals if receipt else {}
+                ),
+            })
 
 
 class TrainAllEmbeddingsView(APIView):

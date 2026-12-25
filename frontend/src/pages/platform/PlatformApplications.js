@@ -1,11 +1,12 @@
 import React, { useCallback, useEffect, useState } from 'react';
+import { useSearchParams } from 'react-router-dom';
 import toast from 'react-hot-toast';
 import {
   ClipboardDocumentCheckIcon, CheckCircleIcon, XCircleIcon, PlayIcon,
   KeyIcon, EnvelopeIcon, ArrowPathIcon, ExclamationTriangleIcon,
   BuildingOfficeIcon, ClockIcon, ChevronDownIcon, ChevronRightIcon,
 } from '@heroicons/react/24/outline';
-import api from '../../services/api';
+import api, { extractApiErrorSync } from '../../services/api';
 import LoadingSpinner from '../../components/common/LoadingSpinner';
 
 /* ── Display helpers ─────────────────────────────────────────────────── */
@@ -48,13 +49,7 @@ function formatDate(value) {
 }
 
 function errMessage(err, fallback) {
-  return (
-    err?.response?.data?.error?.message ||
-    err?.response?.data?.error?.detail ||
-    err?.response?.data?.detail ||
-    err?.response?.data?.message ||
-    fallback
-  );
+  return extractApiErrorSync(err, fallback);
 }
 
 /* ── Filter tabs ─────────────────────────────────────────────────────── */
@@ -266,12 +261,13 @@ function Detail({ label: name, value, mono }) {
   );
 }
 
-/* ── Proof-code panel ────────────────────────────────────────────────── */
+/* ── Proof-code panel (Hashed Invite-Code Manager) ───────────────────── */
 
 function ProofCodesPanel() {
   const [codes, setCodes] = useState([]);
   const [loading, setLoading] = useState(true);
   const [creating, setCreating] = useState(false);
+  const [revokingId, setRevokingId] = useState(null);
   const [form, setForm] = useState({
     label: '', institution_hint: '', expires_hours: 72, max_uses: 1,
   });
@@ -296,11 +292,24 @@ function ProofCodesPanel() {
       setFresh(data);
       setForm({ label: '', institution_hint: '', expires_hours: 72, max_uses: 1 });
       load();
-      toast.success('Referral code created');
+      toast.success('Hashed invite code created — copy it now, raw code is never shown again.');
     } catch (err) {
       toast.error(errMessage(err, 'Could not create referral code'));
     } finally {
       setCreating(false);
+    }
+  };
+
+  const handleRevokeCode = async (codeItem) => {
+    setRevokingId(codeItem.id);
+    try {
+      await api.post(`/register/proof-codes/${codeItem.id}/revoke/`);
+      toast.success('Hashed invite code revoked');
+      load();
+    } catch (err) {
+      toast.error(errMessage(err, 'Could not revoke invite code'));
+    } finally {
+      setRevokingId(null);
     }
   };
 
@@ -429,13 +438,23 @@ function ProofCodesPanel() {
                   )}
                 </p>
                 <p className="text-xs text-slate-400 mt-0.5">
-                  {c.uses}/{c.max_uses} uses · expires {formatDate(c.expires_at)} ·
+                  SHA-256 hashed · {c.uses}/{c.max_uses} uses · expires {formatDate(c.expires_at)} ·
                   {' '}created {formatDate(c.created_at)}
                 </p>
               </div>
               <span className={c.is_valid ? 'badge-success' : 'badge-danger'}>
                 {c.is_valid ? 'Valid' : c.revoked_at ? 'Revoked' : 'Expired'}
               </span>
+              {c.is_valid && (
+                <button
+                  type="button"
+                  disabled={revokingId === c.id}
+                  onClick={() => handleRevokeCode(c)}
+                  className="btn-secondary text-xs text-red-400 border border-red-500/30"
+                >
+                  {revokingId === c.id ? 'Revoking…' : 'Revoke code'}
+                </button>
+              )}
             </div>
           ))}
         </div>
@@ -671,8 +690,17 @@ function InvitationsPanel() {
 
 /* ── Main page ───────────────────────────────────────────────────────── */
 
-export default function PlatformApplications() {
-  const [tab, setTab] = useState('applications');
+export default function PlatformApplications({ initialTab = '' }) {
+  const [searchParams] = useSearchParams();
+  const queryTab = searchParams.get('tab') || initialTab;
+  const validInitial = ['applications', 'codes', 'invitations'].includes(queryTab) ? queryTab : 'applications';
+  const [tab, setTab] = useState(validInitial);
+
+  useEffect(() => {
+    if (['applications', 'codes', 'invitations'].includes(queryTab)) {
+      setTab(queryTab);
+    }
+  }, [queryTab]);
   const [applications, setApplications] = useState([]);
   const [loading, setLoading] = useState(true);
   const [busy, setBusy] = useState(null);

@@ -1,16 +1,80 @@
 import axios from 'axios';
 
-const BASE_URL = process.env.REACT_APP_API_URL || 'http://localhost:8000/api/v1';
+/**
+ * Resolve the API base URL, always respecting REACT_APP_API_URL when set.
+ *
+ * - Explicit REACT_APP_API_URL (e.g. https://api.school.edu/api/v1) always wins.
+ * - When unset on a remote/preview host, use relative '/api/v1' so the dev
+ *   server proxy (package.json) or reverse proxy forwards it to the backend.
+ * - When unset on localhost/127.0.0.1, keep the local dev backend default.
+ */
+function resolveApiBaseUrl() {
+  const configured = (process.env.REACT_APP_API_URL || '').trim();
+  if (configured) return configured.replace(/\/+$/, '');
+  if (typeof window !== 'undefined') {
+    const host = window.location.hostname;
+    if (host && host !== 'localhost' && host !== '127.0.0.1') {
+      return '/api/v1';
+    }
+  }
+  return 'http://localhost:8000/api/v1';
+}
+
+export const API_BASE_URL = resolveApiBaseUrl();
+
+export function resolveApiUrl(path) {
+  if (!path) return API_BASE_URL;
+  if (/^https?:\/\//i.test(path)) return path;
+  const cleanPath = path.startsWith('/') ? path : `/${path}`;
+  return `${API_BASE_URL}${cleanPath}`;
+}
+
+export function getStoredToken(key) {
+  if (typeof window === 'undefined') return null;
+  return localStorage.getItem(key) || sessionStorage.getItem(key);
+}
+
+export function storeAuthTokens(access, refresh, remember = false, email = null) {
+  if (typeof window === 'undefined') return;
+  localStorage.removeItem('access_token');
+  localStorage.removeItem('refresh_token');
+  sessionStorage.removeItem('access_token');
+  sessionStorage.removeItem('refresh_token');
+  const target = remember ? localStorage : sessionStorage;
+  if (access) target.setItem('access_token', access);
+  if (refresh) target.setItem('refresh_token', refresh);
+  if (remember) {
+    localStorage.setItem('facetrack_remember_device', 'true');
+    if (email) localStorage.setItem('facetrack_remembered_email', email);
+  } else {
+    localStorage.removeItem('facetrack_remember_device');
+    localStorage.removeItem('facetrack_remembered_email');
+  }
+}
+
+export function clearAuthTokens() {
+  if (typeof window === 'undefined') return;
+  localStorage.removeItem('access_token');
+  localStorage.removeItem('refresh_token');
+  localStorage.removeItem('facetrack_remember_device');
+  sessionStorage.removeItem('access_token');
+  sessionStorage.removeItem('refresh_token');
+}
+
+export function isRememberDeviceEnabled() {
+  if (typeof window === 'undefined') return false;
+  return localStorage.getItem('facetrack_remember_device') === 'true';
+}
 
 const api = axios.create({
-  baseURL: BASE_URL,
+  baseURL: API_BASE_URL,
   headers: { 'Content-Type': 'application/json' },
   timeout: 30000,
 });
 
 // Attach access token to every request
 api.interceptors.request.use((config) => {
-  const token = localStorage.getItem('access_token');
+  const token = getStoredToken('access_token');
   if (token) config.headers.Authorization = `Bearer ${token}`;
   return config;
 });
@@ -27,13 +91,20 @@ const processQueue = (error, token = null) => {
 api.interceptors.response.use(
   (response) => response,
   async (error) => {
-    const originalRequest = error.config;
+    const originalRequest = error.config || {};
+    const reqUrl = originalRequest.url || '';
+    const isPublicAuthRequest =
+      reqUrl.includes('/auth/login/') ||
+      reqUrl.includes('/auth/mfa/challenge/') ||
+      reqUrl.includes('/auth/password-reset/') ||
+      reqUrl.includes('/auth/refresh/');
 
-    if (error.response?.status === 401 && !originalRequest._retry) {
+    if (error.response?.status === 401 && !originalRequest._retry && !isPublicAuthRequest) {
       if (isRefreshing) {
         return new Promise((resolve, reject) => {
           failedQueue.push({ resolve, reject });
         }).then(token => {
+          originalRequest.headers = originalRequest.headers || {};
           originalRequest.headers.Authorization = `Bearer ${token}`;
           return api(originalRequest);
         });
@@ -42,31 +113,39 @@ api.interceptors.response.use(
       originalRequest._retry = true;
       isRefreshing = true;
 
-      const refresh = localStorage.getItem('refresh_token');
+      const refresh = getStoredToken('refresh_token');
       if (!refresh) {
-        localStorage.clear();
-        window.location.href = '/login';
+        clearAuthTokens();
+        if (typeof window !== 'undefined' && window.location.pathname !== '/login') {
+          window.location.href = '/login';
+        }
         return Promise.reject(error);
       }
 
       try {
-        const { data } = await axios.post(`${BASE_URL}/auth/refresh/`, { refresh });
+        const { data } = await axios.post(resolveApiUrl('/auth/refresh/'), { refresh });
         const newAccess = data.access;
-        localStorage.setItem('access_token', newAccess);
+        const remember = isRememberDeviceEnabled() && !!localStorage.getItem('refresh_token');
         // SIMPLE_JWT has ROTATE_REFRESH_TOKENS + BLACKLIST_AFTER_ROTATION:
-        // the server issues a NEW refresh token and blacklists the old one.
-        // Not persisting it would leave the client holding a revoked token,
-        // so the next refresh (e.g. right after a password change) would 401
-        // and force a logout.
-        if (data.refresh) localStorage.setItem('refresh_token', data.refresh);
+        // persist both new tokens in the same storage (localStorage vs sessionStorage)
+        // so the session survives rotation without leaving a revoked refresh token.
+        const target = remember ? localStorage : sessionStorage;
+        const other = remember ? sessionStorage : localStorage;
+        other.removeItem('access_token');
+        other.removeItem('refresh_token');
+        if (newAccess) target.setItem('access_token', newAccess);
+        if (data.refresh) target.setItem('refresh_token', data.refresh);
         api.defaults.headers.common.Authorization = `Bearer ${newAccess}`;
         processQueue(null, newAccess);
+        originalRequest.headers = originalRequest.headers || {};
         originalRequest.headers.Authorization = `Bearer ${newAccess}`;
         return api(originalRequest);
       } catch (refreshError) {
         processQueue(refreshError, null);
-        localStorage.clear();
-        window.location.href = '/login';
+        clearAuthTokens();
+        if (typeof window !== 'undefined' && window.location.pathname !== '/login') {
+          window.location.href = '/login';
+        }
         return Promise.reject(refreshError);
       } finally {
         isRefreshing = false;
@@ -78,19 +157,96 @@ api.interceptors.response.use(
 );
 
 /**
- * Download a file from an authenticated API endpoint.
+ * Extract a readable message from a parsed API error body.
+ */
+export function parseApiErrorBody(body, fallback = 'Request failed') {
+  if (!body) return fallback;
+  if (typeof body === 'string') return body.trim() || fallback;
+  if (body.error && typeof body.error === 'object') {
+    const { message, details } = body.error;
+    if (details && typeof details === 'object') {
+      if (typeof details.detail === 'string' && details.detail) return details.detail;
+      for (const v of Object.values(details)) {
+        if (Array.isArray(v) && v.length) return String(v[0]);
+        if (typeof v === 'string' && v) return v;
+      }
+    }
+    if (message && message !== 'Validation failed') return message;
+  }
+  if (typeof body.detail === 'string' && body.detail) return body.detail;
+  for (const v of Object.values(body)) {
+    if (Array.isArray(v) && v.length) return String(v[0]);
+    if (typeof v === 'string' && v) return v;
+  }
+  return fallback;
+}
+
+/**
+ * Synchronous error message extraction for standard JSON responses.
+ */
+export function extractApiErrorSync(err, fallback = 'Something went wrong') {
+  if (!err) return fallback;
+  if (err.response?.data && !(typeof Blob !== 'undefined' && err.response.data instanceof Blob)) {
+    return parseApiErrorBody(err.response.data, fallback);
+  }
+  return err.message || fallback;
+}
+
+function readBlobText(blob) {
+  if (typeof blob.text === 'function') {
+    return blob.text();
+  }
+  return new Promise((resolve, reject) => {
+    const reader = new FileReader();
+    reader.onload = () => resolve(String(reader.result || ''));
+    reader.onerror = () => reject(reader.error);
+    reader.readAsText(blob);
+  });
+}
+
+/**
+ * Async error message extraction — decodes Blob error bodies returned when
+ * axios is called with `{ responseType: 'blob' }`.
+ */
+export async function extractApiError(err, fallback = 'Something went wrong') {
+  if (!err) return fallback;
+  const raw = err.response?.data;
+  if (typeof Blob !== 'undefined' && raw instanceof Blob) {
+    try {
+      const text = await readBlobText(raw);
+      const parsed = JSON.parse(text);
+      return parseApiErrorBody(parsed, fallback);
+    } catch (_) {
+      return fallback;
+    }
+  }
+  return extractApiErrorSync(err, fallback);
+}
+
+/**
+ * Download a file from an authenticated API endpoint via axios blob.
  *
- * `window.open('/api/v1/...')` cannot send the Bearer token, so any
- * protected export (CSV, PDF, ZIP…) would answer 401. This goes through the
- * same axios instance (so the token is attached and 401-refresh works),
- * then hands the bytes to the browser via a temporary object URL.
+ * Never uses raw browser window navigation, which omits the Authorization
+ * Bearer header. Respects REACT_APP_API_URL via API_BASE_URL and decodes Blob
+ * JSON errors.
  *
- * @param {string} url            path relative to BASE_URL, e.g. '/reporting/courses/<id>/export/'
+ * @param {string} url            path relative to API_BASE_URL, e.g. '/reporting/courses/<id>/export/'
  * @param {string} [fallbackName] filename to use if the server sends none
  * @returns {Promise<string>}     the filename actually used
  */
 export async function downloadFile(url, fallbackName = 'download') {
-  const response = await api.get(url, { responseType: 'blob' });
+  const requestUrl = resolveApiUrl(url);
+  const response = await api.get(requestUrl, { responseType: 'blob' });
+
+  const contentType = String(response.headers?.['content-type'] || '').toLowerCase();
+  if (contentType.includes('application/json')) {
+    let parsed = null;
+    try {
+      const text = await response.data.text();
+      parsed = JSON.parse(text);
+    } catch (_) { /* ignore parse failure */ }
+    throw new Error(parseApiErrorBody(parsed, 'Export failed'));
+  }
 
   // If the server sent a filename in Content-Disposition, prefer it.
   let filename = fallbackName;
@@ -108,6 +264,41 @@ export async function downloadFile(url, fallbackName = 'download') {
   link.click();
   link.remove();
   // Give the browser a tick to start the download before revoking.
+  setTimeout(() => window.URL.revokeObjectURL(blobUrl), 1000);
+  return filename;
+}
+
+/**
+ * Download a file from an authenticated API endpoint via axios blob with query params.
+ */
+export async function downloadFileWithParams(url, params = {}, fallbackName = 'download') {
+  const requestUrl = resolveApiUrl(url);
+  const response = await api.get(requestUrl, { params, responseType: 'blob' });
+
+  const contentType = String(response.headers?.['content-type'] || '').toLowerCase();
+  if (contentType.includes('application/json')) {
+    let parsed = null;
+    try {
+      const text = await response.data.text();
+      parsed = JSON.parse(text);
+    } catch (_) { /* ignore parse failure */ }
+    throw new Error(parseApiErrorBody(parsed, 'Export failed'));
+  }
+
+  let filename = fallbackName;
+  const disposition = response.headers?.['content-disposition'] || '';
+  const match = /filename\*?=(?:UTF-8''|")?([^";]+)/i.exec(disposition);
+  if (match && match[1]) {
+    try { filename = decodeURIComponent(match[1].replace(/"/g, '')); } catch (_) { /* keep fallback */ }
+  }
+
+  const blobUrl = window.URL.createObjectURL(new Blob([response.data]));
+  const link = document.createElement('a');
+  link.href = blobUrl;
+  link.download = filename;
+  document.body.appendChild(link);
+  link.click();
+  link.remove();
   setTimeout(() => window.URL.revokeObjectURL(blobUrl), 1000);
   return filename;
 }
