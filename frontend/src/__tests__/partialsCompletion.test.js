@@ -393,5 +393,7 @@ describe('Partials — OverviewWorkspace department scope banner + trend chart',
     expect(screen.getByText('CS — Computer Science')).toBeInTheDocument();
     expect(screen.getByText('★ 1')).toBeInTheDocument();
     expect(screen.getByText('Provisional')).toBeInTheDocument();
+    // Visual comparison chart sits above the table.
+    expect(screen.getByTestId('dept-comparison-chart')).toBeInTheDocument();
   });
 });

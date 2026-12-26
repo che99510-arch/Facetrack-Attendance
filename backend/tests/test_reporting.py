@@ -130,17 +130,40 @@ class TestCourseSummary:
     def test_percentages_match_records(self, report_institution, report_course,
                                         report_lecturer, report_classroom,
                                         five_students, report_policy):
-        session = _make_session(report_institution, report_course,
-                                 report_lecturer, report_classroom)
-        pcts = [80.0, 90.0, 70.0, 85.0, 60.0]
-        _make_records(session, five_students, pcts)
+        # Ratio model (Cameroon exam rule): average_percentage =
+        # attended sessions / finalized sessions. Time-fractions inside a
+        # session do NOT leak into the course percentage.
+        sessions_pcts = [
+            [80, 90, 70, 85, 60],   # present: 0, 1, 3
+            [80, 60, 70, 85, 90],   # present: 0, 3, 4
+            [80, 90, 70, 85, 60],   # present: 0, 1, 3
+            [80, 90, 70, 85, 90],   # present: 0, 1, 3, 4
+        ]
+        for offset, pcts in enumerate(sessions_pcts):
+            session = _make_session(report_institution, report_course,
+                                     report_lecturer, report_classroom,
+                                     offset_days=offset * 7)
+            _make_records(session, five_students, pcts)
 
         from apps.reporting.services import course_attendance_summary
         rows = course_attendance_summary(report_course, report_institution)
-        actual_pcts = {r['student_number']: r['average_percentage'] for r in rows}
+        by_number = {r['student_number']: r for r in rows}
 
-        for student, expected_pct in zip(five_students, pcts):
-            assert actual_pcts[student.student_id] == pytest.approx(expected_pct, abs=0.1)
+        # attended / 4 sessions -> percentage (75% threshold)
+        expected = [
+            (4, 100.0, True),   # 4/4
+            (3, 75.0, True),    # 3/4 — exactly at the 7.5/10-style cutoff
+            (0, 0.0, False),    # 0/4
+            (4, 100.0, True),   # 4/4
+            (2, 50.0, False),   # 2/4 — time-fractions avg 75 but ratio is 50
+        ]
+        for student, (attended, pct, eligible) in zip(five_students, expected):
+            row = by_number[student.student_id]
+            assert row['attended'] == attended
+            assert row['total_sessions'] == 4
+            assert row['average_percentage'] == pytest.approx(pct, abs=0.01)
+            assert row['is_exam_eligible'] is eligible
+            assert row['is_provisional'] is False  # 4 >= 3 sessions
 
     def test_exam_eligibility_correct(self, report_institution, report_course,
                                        report_lecturer, report_classroom,
@@ -356,3 +379,90 @@ class TestDepartmentLeague:
         r = client.get('/api/v1/reporting/trends/departments/')
         assert r.status_code == 200, r.content[:400]
         assert [d['name'] for d in r.data['departments']] == ['Alpha', 'Beta']
+
+
+@pytest.mark.django_db
+class TestRatioEligibility:
+    """Exam rule = attended sessions / total sessions (Cameroon 7.5/10 model)."""
+
+    def _manual_record(self, session, student, status, pct):
+        return AttendanceRecord.objects.create(
+            session=session, student=student,
+            course=session.course, status=status,
+            attended_seconds=pct * 36,
+            eligible_seconds=3600.0,
+            attendance_percentage=pct,
+        )
+
+    def test_status_not_minutes_drives_ratio(self, report_institution,
+                                             report_course, report_lecturer,
+                                             report_classroom, five_students,
+                                             report_policy):
+        # A barely-present session (75.0% of minutes) counts exactly the
+        # same as a full session; a 74.9% session counts as absent.
+        s0 = _make_session(report_institution, report_course,
+                           report_lecturer, report_classroom, offset_days=7)
+        s1 = _make_session(report_institution, report_course,
+                           report_lecturer, report_classroom, offset_days=0)
+        self._manual_record(s0, five_students[0], 'present', 75.0)
+        self._manual_record(s1, five_students[0], 'present', 100.0)
+        self._manual_record(s0, five_students[1], 'absent', 74.9)
+        self._manual_record(s1, five_students[1], 'present', 100.0)
+
+        from apps.reporting.services import course_attendance_summary
+        rows = course_attendance_summary(report_course, report_institution)
+        by_number = {r['student_number']: r for r in rows}
+
+        assert by_number[five_students[0].student_id]['average_percentage'] == 100.0
+        assert by_number[five_students[0].student_id]['is_exam_eligible'] is True
+        assert by_number[five_students[1].student_id]['average_percentage'] == 50.0
+        assert by_number[five_students[1].student_id]['is_exam_eligible'] is False
+
+    def test_late_counts_as_attended(self, report_institution, report_course,
+                                     report_lecturer, report_classroom,
+                                     five_students, report_policy):
+        s0 = _make_session(report_institution, report_course,
+                           report_lecturer, report_classroom, offset_days=7)
+        s1 = _make_session(report_institution, report_course,
+                           report_lecturer, report_classroom, offset_days=0)
+        self._manual_record(s0, five_students[0], 'late', 80.0)
+        self._manual_record(s1, five_students[0], 'absent', 10.0)
+
+        from apps.reporting.services import course_attendance_summary
+        rows = course_attendance_summary(report_course, report_institution)
+        row = next(r for r in rows
+                   if r['student_number'] == five_students[0].student_id)
+        assert row['attended'] == 1
+        assert row['average_percentage'] == 50.0
+
+    def test_student_summary_uses_ratio(self, report_institution, report_course,
+                                        report_lecturer, report_classroom,
+                                        five_students, report_policy):
+        for offset in (21, 14, 7, 0):
+            sess = _make_session(report_institution, report_course,
+                                 report_lecturer, report_classroom,
+                                 offset_days=offset)
+            # Student 0 present every time; student 4 only twice.
+            pcts = [90, 90, 90, 90, 90] if offset in (21, 0) else [90, 60, 60, 60, 60]
+            _make_records(sess, five_students, pcts)
+
+        from apps.reporting.services import student_attendance_summary
+        rows = student_attendance_summary(five_students[4], report_institution)
+        assert len(rows) == 1
+        assert rows[0]['attended'] == 2
+        assert rows[0]['total_sessions'] == 4
+        assert rows[0]['average_percentage'] == 50.0
+        assert rows[0]['is_exam_eligible'] is False
+        assert rows[0]['is_provisional'] is False
+
+    def test_platform_avg_is_ratio(self, report_institution, report_course,
+                                   report_lecturer, report_classroom,
+                                   five_students, report_policy):
+        session = _make_session(report_institution, report_course,
+                                 report_lecturer, report_classroom)
+        _make_records(session, five_students, [80, 90, 70, 85, 60])
+
+        from apps.reporting.services import institution_analytics
+        stats = institution_analytics(report_institution)
+        # 3 of 5 records present -> 60%, not the 77.0 time-fraction mean.
+        assert stats['platform_avg_attendance_pct'] == 60.0

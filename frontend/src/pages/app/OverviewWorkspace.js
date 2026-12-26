@@ -8,8 +8,8 @@ import {
   ShieldCheckIcon, ChartBarIcon, ArrowDownTrayIcon,
 } from '@heroicons/react/24/outline';
 import {
-  ResponsiveContainer, ComposedChart, Area, Bar, Line, XAxis, YAxis,
-  Tooltip, CartesianGrid, ReferenceLine, Legend,
+  ResponsiveContainer, ComposedChart, BarChart, Area, Bar, Line, XAxis, YAxis,
+  Tooltip, CartesianGrid, ReferenceLine, Legend, Cell,
 } from 'recharts';
 import api, { downloadFile, extractApiError, extractApiErrorSync } from '../../services/api';
 import { setInstitutionApplication } from '../../store/slices/authSlice';
@@ -483,6 +483,14 @@ function ReportsTab() {
   const overlayDepts = (deptPayload.departments || []).slice(0, 6);
   const chartRows = mergeDepartmentTrends(trend, overlayDepts);
   const weekDelta = computeWeekDelta(trend);
+  const leagueChartData = (deptPayload.departments || []).map(dept => ({
+    ...dept,
+    label: dept.code || dept.name,
+    fullName: dept.code ? `${dept.code} — ${dept.name}` : dept.name,
+  }));
+  const leagueBarColor = (dept) => (
+    dept.rank === 1 ? '#fbbf24' : (dept.qualified ? '#38bdf8' : '#64748b')
+  );
 
   if (loadingAnalytics) return <LoadingSpinner className="h-48" />;
 
@@ -575,6 +583,44 @@ function ReportsTab() {
             Trailing 4 weeks · ranks departments with at least {deptPayload.minSessions} sessions;
             fewer sessions is provisional.
           </p>
+          <div data-testid="dept-comparison-chart" className="mb-4"
+            style={{ height: Math.max(120, leagueChartData.length * 44 + 40) }}>
+            <ResponsiveContainer width="100%" height="100%">
+              <BarChart data={leagueChartData} layout="vertical"
+                margin={{ top: 0, right: 24, left: 0, bottom: 0 }}>
+                <CartesianGrid strokeDasharray="3 3" stroke="#1e293b" horizontal={false} />
+                <XAxis type="number" domain={[0, 100]} tick={{ fill: '#94a3b8', fontSize: 12 }}
+                  tickLine={false} axisLine={{ stroke: '#1e293b' }}
+                  tickFormatter={v => `${v}%`} />
+                <YAxis type="category" dataKey="label" width={90}
+                  tick={{ fill: '#e2e8f0', fontSize: 12 }} tickLine={false}
+                  axisLine={{ stroke: '#1e293b' }} />
+                <Tooltip content={({ active, payload }) => {
+                  if (!active || !payload?.length) return null;
+                  const d = payload[0].payload;
+                  return (
+                    <div className="bg-slate-900 border border-slate-700 rounded-lg px-3 py-2 text-xs">
+                      <div className="text-slate-200 font-semibold mb-1">{d.fullName}</div>
+                      <div className="text-slate-400">Attendance: <span className="text-white">{d.attendance_pct}%</span></div>
+                      <div className="text-slate-400">Sessions: <span className="text-white">{d.sessions}</span></div>
+                      <div className="text-slate-400">Week delta: <span className="text-white">
+                        {d.delta_pts == null ? '—' : `${d.delta_pts > 0 ? '+' : ''}${d.delta_pts} pts`}
+                      </span></div>
+                      {!d.qualified && <div className="text-sky-300 mt-1">Provisional</div>}
+                    </div>
+                  );
+                }} />
+                <ReferenceLine x={eligibilityTarget} stroke="#fbbf24" strokeDasharray="6 4"
+                  label={{ value: `Target ${eligibilityTarget}%`, fill: '#fbbf24', fontSize: 11, position: 'insideTopRight' }} />
+                <Bar dataKey="attendance_pct" name="Attendance" radius={[0, 4, 4, 0]}
+                  maxBarSize={26}>
+                  {leagueChartData.map(dept => (
+                    <Cell key={dept.id} fill={leagueBarColor(dept)} />
+                  ))}
+                </Bar>
+              </BarChart>
+            </ResponsiveContainer>
+          </div>
           <div className="overflow-x-auto">
             <table className="w-full text-sm" data-testid="dept-league-table">
               <thead>

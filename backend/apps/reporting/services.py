@@ -2,8 +2,7 @@
 Reporting services — institution-scoped aggregation over finalized attendance.
 All queries are read-only; no data is mutated here.
 """
-from django.db.models import Avg, Count, Sum, Q, FloatField
-from django.db.models.functions import Coalesce
+from django.db.models import Count, Q
 
 # Eligibility computed from fewer finalized sessions than this is flagged
 # provisional (early-semester volatility): the number is shown, but the UI
@@ -40,7 +39,10 @@ def student_attendance_summary(student, institution, semester=None, academic_yea
         policy = AttendancePolicy.for_session(records[0].session)
         total_sessions = len(records)
         present_count = sum(1 for r in records if r.status in ('present', 'late'))
-        avg_pct = sum(r.attendance_percentage for r in records) / total_sessions
+        # Exam-eligibility model: share of SESSIONS attended (present/late),
+        # not average share of session-time. 1 of 2 sessions = 50%,
+        # regardless of minutes seen inside each session.
+        avg_pct = (present_count / total_sessions * 100) if total_sessions else 0.0
         eligible = avg_pct >= policy.min_eligibility_percent
         results.append({
             'course_id': str(course_id),
@@ -81,7 +83,9 @@ def course_attendance_summary(course, institution):
         )
         attended = records.filter(
             status__in=('present', 'late')).count()
-        avg_pct = (records.aggregate(a=Avg('attendance_percentage'))['a'] or 0.0)
+        # Ratio model: attended sessions / finalized sessions (e.g. 9/10
+        # = 90%). The per-record time-fraction field is NOT averaged here.
+        avg_pct = (attended / total_sessions * 100) if total_sessions else 0.0
 
         # Use the first session's policy
         first_session = course.sessions.filter(
@@ -124,17 +128,19 @@ def department_attendance_report(department, institution, academic_year=None):
             qs = qs.filter(
                 session__timetable__academic_year=academic_year)
         agg = qs.aggregate(
-            avg_pct=Avg('attendance_percentage'),
             total=Count('id'),
             present=Count('id', filter=Q(status__in=('present', 'late'))),
         )
+        total = agg['total'] or 0
+        present = agg['present'] or 0
+        avg_pct = (present / total * 100) if total else 0.0
         rows.append({
             'course_id': str(course.id),
             'course_code': course.course_code,
             'course_title': course.course_title,
-            'total_records': agg['total'] or 0,
-            'present_records': agg['present'] or 0,
-            'average_percentage': round(agg['avg_pct'] or 0.0, 1),
+            'total_records': total,
+            'present_records': present,
+            'average_percentage': round(avg_pct, 1),
         })
     return rows
 
@@ -169,10 +175,12 @@ def institution_analytics(institution, department_id=None):
 
     all_records = record_qs
     agg = all_records.aggregate(
-        avg_pct=Avg('attendance_percentage'),
         total_records=Count('id'),
         present=Count('id', filter=Q(status__in=('present', 'late'))),
     )
+    total_records = agg['total_records'] or 0
+    present_records = agg['present'] or 0
+    platform_avg = (present_records / total_records * 100) if total_records else 0.0
     anonymized_records = all_records.filter(is_anonymized=True).count()
     deletion_receipts_count = DataDeletionReceipt.objects.filter(institution=institution).count()
 
@@ -181,11 +189,11 @@ def institution_analytics(institution, department_id=None):
         'total_courses': total_courses,
         'total_sessions': total_sessions,
         'finalized_sessions': finalized_sessions,
-        'total_attendance_records': agg['total_records'] or 0,
-        'present_records': agg['present'] or 0,
+        'total_attendance_records': total_records,
+        'present_records': present_records,
         'anonymized_historical_records': anonymized_records,
         'deletion_receipts_count': deletion_receipts_count,
-        'platform_avg_attendance_pct': round(agg['avg_pct'] or 0.0, 1),
+        'platform_avg_attendance_pct': round(platform_avg, 1),
     }
 
 
@@ -392,10 +400,7 @@ def compliance_eligibility_overview(institution, user):
         c_avg = (
             round(sum(r['average_percentage'] for r in rows) / len(rows), 1)
             if rows else (
-                round(
-                    sum(float(x or 0.0) for x in c_recs.values_list('attendance_percentage', flat=True)) / c_total,
-                    1,
-                ) if c_total else 0.0
+                round(c_present / c_total * 100, 1) if c_total else 0.0
             )
         )
         c_sessions = AttendanceSession.objects.filter(
@@ -468,21 +473,20 @@ def compliance_eligibility_overview(institution, user):
     elif user.role == 'lecturer':
         trend_qs = trend_qs.filter(course_id__in=[c.id for c in courses])
 
-    by_day = defaultdict(lambda: {'total': 0, 'present': 0, 'pct_sum': 0.0})
-    for rec in trend_qs.values('session__session_date', 'status', 'attendance_percentage'):
+    by_day = defaultdict(lambda: {'total': 0, 'present': 0})
+    for rec in trend_qs.values('session__session_date', 'status'):
         day_key = str(rec['session__session_date'])
         bucket = by_day[day_key]
         bucket['total'] += 1
         if rec['status'] in ('present', 'late'):
             bucket['present'] += 1
-        bucket['pct_sum'] += float(rec['attendance_percentage'] or 0.0)
 
     trend_payload = [
         {
             'date': day,
             'total_records': v['total'],
             'present_records': v['present'],
-            'average_percentage': round(v['pct_sum'] / v['total'], 1) if v['total'] else 0.0,
+            'average_percentage': round(v['present'] / v['total'] * 100, 1) if v['total'] else 0.0,
         }
         for day, v in sorted(by_day.items())
     ]
@@ -492,7 +496,7 @@ def compliance_eligibility_overview(institution, user):
     present_records = all_inst_recs.filter(status__in=('present', 'late')).count()
     anonymized_historical = all_inst_recs.filter(is_anonymized=True).count()
     avg_pct = (
-        round(sum(float(x or 0.0) for x in all_inst_recs.values_list('attendance_percentage', flat=True)) / total_records, 1)
+        round(present_records / total_records * 100, 1)
         if total_records else 0.0
     )
     graded_students = total_eligible + total_ineligible
