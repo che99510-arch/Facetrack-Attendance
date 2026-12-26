@@ -647,3 +647,24 @@ class TestFiveDbVerifiedSetupWizard:
         assert r_leg.status_code == 200
         assert r_leg.json()['data']['db_verified'] is True
         assert r_leg.json()['data']['verified_count'] == 5
+
+
+class TestStudentListIncludesOrgNames:
+    """List rows must carry department/level names (roster renders them)."""
+
+    def test_list_rows_include_names(self, api, inst_a, admin_a):
+        from apps.students.models import Student
+        fac = Faculty.objects.create(institution=inst_a, name='Science', code='SCI')
+        dept = Department.objects.create(
+            institution=inst_a, faculty=fac, name='Computer Science', code='CS')
+        lvl = AcademicLevel.objects.create(
+            institution=inst_a, name='Level 200', order=2)
+        Student.objects.create(
+            institution=inst_a, student_id='HT001', first_name='Amina',
+            last_name='Njoya', department=dept, level=lvl)
+        api.force_authenticate(user=admin_a)
+        r = api.get('/api/v1/students/')
+        assert r.status_code == 200
+        row = r.data['results'][0]
+        assert row['department_name'] == 'Computer Science'
+        assert row['level_name'] == 'Level 200'

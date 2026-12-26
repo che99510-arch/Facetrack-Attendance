@@ -246,10 +246,10 @@ describe('Phase 3 — Setup Wizard (5 DB-Verified Steps) & Read-Only OrgNode Tre
     });
 
     fireEvent.change(screen.getByTestId('add-level-name'), { target: { value: 'Level 200' } });
-    fireEvent.change(screen.getByTestId('add-level-code'), { target: { value: 'L200' } });
+    fireEvent.change(screen.getByTestId('add-level-order'), { target: { value: '2' } });
     fireEvent.click(screen.getByTestId('add-level-btn'));
     await waitFor(() => {
-      expect(postSpy).toHaveBeenCalledWith('/institutions/levels/', { name: 'Level 200', code: 'L200' });
+      expect(postSpy).toHaveBeenCalledWith('/institutions/levels/', { name: 'Level 200', order: 2 });
     });
 
     getSpy.mockRestore();

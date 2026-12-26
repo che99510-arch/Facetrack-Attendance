@@ -27,7 +27,8 @@ class StudentListCreateView(generics.ListCreateAPIView):
 
     def get_queryset(self):
         qs = get_institution_queryset(
-            self.request.user, Student).prefetch_related('photos')
+            self.request.user, Student).select_related(
+                'department', 'level').prefetch_related('photos')
         # Stage 4: department admins only see their own department's students.
         return scope_to_department(qs, self.request.user)
 

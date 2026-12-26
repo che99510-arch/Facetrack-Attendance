@@ -24,7 +24,7 @@ export default function SetupAndOrgPanel({ onNavigateTab, onOrgFilterSelect, ref
   const [faculties, setFaculties] = useState([]);
   const [facultyForm, setFacultyForm] = useState({ name: '', code: '' });
   const [deptForm, setDeptForm] = useState({ name: '', code: '', faculty: '' });
-  const [levelForm, setLevelForm] = useState({ name: '', code: '' });
+  const [levelForm, setLevelForm] = useState({ name: '', order: '1' });
   const [savingOrg, setSavingOrg] = useState(null);
 
   const loadAll = useCallback(() => {
@@ -77,9 +77,9 @@ export default function SetupAndOrgPanel({ onNavigateTab, onOrgFilterSelect, ref
         valid: (f) => f.name.trim() && f.code.trim() && f.faculty,
         reset: () => setDeptForm({ name: '', code: '', faculty: '' }) },
       level: { state: levelForm, url: '/institutions/levels/', label: 'Level',
-        build: (f) => ({ name: f.name.trim(), code: f.code.trim() }),
-        valid: (f) => f.name.trim() && f.code.trim(),
-        reset: () => setLevelForm({ name: '', code: '' }) },
+        build: (f) => ({ name: f.name.trim(), order: parseInt(f.order, 10) || 1 }),
+        valid: (f) => f.name.trim(),
+        reset: () => setLevelForm({ name: '', order: '1' }) },
     };
     const form = forms[kind];
     if (!form.valid(form.state)) {
@@ -289,12 +289,14 @@ export default function SetupAndOrgPanel({ onNavigateTab, onOrgFilterSelect, ref
               data-testid="add-level-name"
             />
             <input
-              aria-label="Level code"
-              placeholder="Code, e.g. L200"
-              value={levelForm.code}
-              onChange={(e) => setLevelForm({ ...levelForm, code: e.target.value })}
+              aria-label="Level order"
+              placeholder="Order, e.g. 2"
+              type="number"
+              min="1"
+              value={levelForm.order}
+              onChange={(e) => setLevelForm({ ...levelForm, order: e.target.value })}
               className="input text-sm w-full"
-              data-testid="add-level-code"
+              data-testid="add-level-order"
             />
             <button
               type="button"

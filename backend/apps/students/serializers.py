@@ -52,11 +52,16 @@ class StudentSerializer(serializers.ModelSerializer):
 class StudentListSerializer(serializers.ModelSerializer):
     """Lightweight serializer for list views."""
     full_name = serializers.ReadOnlyField()
+    department_name = serializers.CharField(source='department.name',
+                                             read_only=True, default=None)
+    level_name = serializers.CharField(source='level.name', read_only=True,
+                                        default=None)
 
     class Meta:
         model = Student
         fields = ['id', 'student_id', 'full_name', 'email', 'department',
-                  'level', 'embedding_trained', 'is_active']
+                  'department_name', 'level', 'level_name',
+                  'embedding_trained', 'is_active']
 
 
 class StudentPhotoUploadSerializer(serializers.Serializer):
