@@ -550,4 +550,56 @@ describe('Phase 3 — Flat SectionSlot (Cross-Listed / Shared) & Live Sample-Ses
 
     getSpy.mockRestore();
   });
+
+  test('RosterBulkPanel registers students to a course via the Register drawer', async () => {
+    const getSpy = jest.spyOn(api, 'get').mockImplementation((url) => {
+      if (url === '/courses/') {
+        return Promise.resolve({
+          data: { data: { results: [
+            { id: 'c-1', course_code: 'CS201', course_title: 'Intro to Systems',
+              department_name: 'Computer Science', credits: 3, registered_count: 0, is_active: true },
+          ] } },
+        });
+      }
+      if (url === '/students/') {
+        return Promise.resolve({
+          data: { data: { results: [
+            { id: 's-1', student_id: 'HT001', full_name: 'Amina Njoya' },
+            { id: 's-2', student_id: 'HT002', full_name: 'Brian Tumi' },
+          ], total_pages: 1 } },
+        });
+      }
+      return Promise.resolve({ data: { data: { results: [] } } });
+    });
+    const postSpy = jest.spyOn(api, 'post').mockResolvedValue({
+      data: { data: { created: ['s-1'], errors: [] } },
+    });
+
+    const store = makeStore();
+    render(
+      <Provider store={store}>
+        <MemoryRouter>
+          <RosterBulkPanel initialSubView="courses" />
+        </MemoryRouter>
+      </Provider>
+    );
+
+    expect(await screen.findByText('CS201')).toBeInTheDocument();
+    fireEvent.click(screen.getByTestId('register-course-c-1'));
+    expect(await screen.findByTestId('register-drawer')).toBeInTheDocument();
+    expect(await screen.findByText('Amina Njoya')).toBeInTheDocument();
+
+    fireEvent.click(screen.getByTestId('register-student-s-1'));
+    fireEvent.click(screen.getByTestId('register-submit-btn'));
+    await waitFor(() => {
+      expect(postSpy).toHaveBeenCalledWith('/courses/c-1/register/', {
+        student_ids: ['s-1'],
+        semester: 'First',
+        academic_year: expect.stringMatching(/^\d{4}\/\d{4}$/),
+      });
+    });
+
+    getSpy.mockRestore();
+    postSpy.mockRestore();
+  });
 });

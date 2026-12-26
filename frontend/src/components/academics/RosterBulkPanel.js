@@ -68,6 +68,18 @@ export default function RosterBulkPanel({ orgFilter = {}, onDataChanged, initial
   const [bulkJobs, setBulkJobs] = useState([]);
   const [loadingBulkJobs, setLoadingBulkJobs] = useState(false);
 
+  // Per-course student registration drawer state
+  const [registerTarget, setRegisterTarget] = useState(null);
+  const [registerStudents, setRegisterStudents] = useState([]);
+  const [loadingRegisterStudents, setLoadingRegisterStudents] = useState(false);
+  const [registerSelected, setRegisterSelected] = useState([]);
+  const [registering, setRegistering] = useState(false);
+  const [registerSemester, setRegisterSemester] = useState('First');
+  const [registerYear, setRegisterYear] = useState(() => {
+    const y = new Date().getFullYear();
+    return `${y}/${y + 1}`;
+  });
+
   useEffect(() => {
     setSelectedDept(orgFilter.department_id || '');
     setSelectedLevel(orgFilter.level_id || '');
@@ -122,6 +134,46 @@ export default function RosterBulkPanel({ orgFilter = {}, onDataChanged, initial
     if (subView === 'students') fetchStudents(search, page, selectedDept, selectedLevel);
     else fetchCourses(selectedDept, selectedLevel);
   }, [subView, search, page, selectedDept, selectedLevel, fetchStudents, fetchCourses]);
+
+  const openRegisterDrawer = (course) => {
+    setRegisterTarget(course);
+    setRegisterSelected([]);
+    setLoadingRegisterStudents(true);
+    // Unfiltered roster (first 100) so no student hides behind list filters.
+    api.get('/students/', { params: { page_size: 100 } })
+      .then((r) => setRegisterStudents(r.data?.data?.results || r.data?.results || []))
+      .catch((err) => toast.error(extractApiErrorSync(err, 'Failed to load students')))
+      .finally(() => setLoadingRegisterStudents(false));
+  };
+
+  const toggleRegisterStudent = (id) => {
+    setRegisterSelected((prev) => (prev.includes(id) ? prev.filter((s) => s !== id) : [...prev, id]));
+  };
+
+  const handleRegisterStudents = async () => {
+    if (!registerTarget || registerSelected.length === 0) {
+      toast.error('Select at least one student.');
+      return;
+    }
+    setRegistering(true);
+    try {
+      const r = await api.post(`/courses/${registerTarget.id}/register/`, {
+        student_ids: registerSelected,
+        semester: registerSemester.trim() || 'First',
+        academic_year: registerYear.trim(),
+      });
+      const d = r.data?.data || r.data || {};
+      const created = d.created?.length ?? registerSelected.length;
+      toast.success(`Registered ${created} student(s) to ${registerTarget.course_code}.`);
+      setRegisterTarget(null);
+      fetchCourses(selectedDept, selectedLevel);
+      if (onDataChanged) onDataChanged();
+    } catch (err) {
+      toast.error(extractApiErrorSync(err, 'Could not register students'));
+    } finally {
+      setRegistering(false);
+    }
+  };
 
   const handleCreateStudent = async (e) => {
     e.preventDefault();
@@ -535,7 +587,7 @@ export default function RosterBulkPanel({ orgFilter = {}, onDataChanged, initial
                 <table className="w-full text-sm">
                   <thead>
                     <tr className="border-b border-slate-800">
-                      {['Code', 'Title', 'Department', 'Credits', 'Registered', 'Status'].map((h) => (
+                      {['Code', 'Title', 'Department', 'Credits', 'Registered', 'Status', 'Actions'].map((h) => (
                         <th key={h} className="text-left px-4 py-3 text-slate-400 font-medium">{h}</th>
                       ))}
                     </tr>
@@ -551,6 +603,18 @@ export default function RosterBulkPanel({ orgFilter = {}, onDataChanged, initial
                         <td className="px-4 py-3">
                           {c.is_active ? <span className="badge-success">Active</span> : <span className="badge-danger">Inactive</span>}
                         </td>
+                        <td className="px-4 py-3">
+                          {canManage && (
+                            <button
+                              type="button"
+                              onClick={() => openRegisterDrawer(c)}
+                              className="btn-secondary text-xs"
+                              data-testid={`register-course-${c.id}`}
+                            >
+                              Register
+                            </button>
+                          )}
+                        </td>
                       </tr>
                     ))}
                   </tbody>
@@ -558,6 +622,99 @@ export default function RosterBulkPanel({ orgFilter = {}, onDataChanged, initial
               </div>
             </div>
           )}
+        </div>
+      )}
+
+      {/* Per-course student registration drawer */}
+      {registerTarget && (
+        <div
+          className="fixed inset-0 z-[60] flex justify-end bg-black/60"
+          onClick={() => setRegisterTarget(null)}
+          role="dialog"
+          aria-modal="true"
+          aria-labelledby="register-drawer-title"
+        >
+          <div
+            className="w-full max-w-xl bg-slate-900 border-l border-slate-700 h-full overflow-y-auto p-6 space-y-5"
+            onClick={(e) => e.stopPropagation()}
+            data-testid="register-drawer"
+          >
+            <div className="flex items-start justify-between gap-3">
+              <div>
+                <h3 id="register-drawer-title" className="text-lg font-semibold text-white flex items-center gap-2">
+                  <UserGroupIcon className="w-5 h-5 text-primary-400" />
+                  Register students to {registerTarget.course_code}
+                </h3>
+                <p className="text-xs text-slate-400 mt-1">{registerTarget.course_title}</p>
+              </div>
+              <button type="button" onClick={() => setRegisterTarget(null)} className="text-slate-400 hover:text-white" aria-label="Close registration drawer">
+                <XMarkIcon className="w-5 h-5" />
+              </button>
+            </div>
+
+            <div className="grid grid-cols-2 gap-3">
+              <div>
+                <label className="block text-xs text-slate-400 mb-1" htmlFor="register-semester">Semester</label>
+                <input
+                  id="register-semester"
+                  value={registerSemester}
+                  onChange={(e) => setRegisterSemester(e.target.value)}
+                  className="input text-sm w-full"
+                  data-testid="register-semester"
+                />
+              </div>
+              <div>
+                <label className="block text-xs text-slate-400 mb-1" htmlFor="register-year">Academic year</label>
+                <input
+                  id="register-year"
+                  value={registerYear}
+                  onChange={(e) => setRegisterYear(e.target.value)}
+                  className="input text-sm w-full"
+                  data-testid="register-year"
+                />
+              </div>
+            </div>
+
+            {loadingRegisterStudents ? (
+              <LoadingSpinner className="h-24" />
+            ) : registerStudents.length === 0 ? (
+              <p className="text-sm text-slate-500 py-4 text-center">No students found. Create students first.</p>
+            ) : (
+              <div className="space-y-1.5 max-h-96 overflow-y-auto rounded-lg border border-slate-800 bg-slate-950/60 p-3">
+                {registerStudents.map((s) => (
+                  <label
+                    key={s.id}
+                    className="flex items-center gap-3 px-2 py-1.5 rounded hover:bg-slate-900 cursor-pointer"
+                  >
+                    <input
+                      type="checkbox"
+                      checked={registerSelected.includes(s.id)}
+                      onChange={() => toggleRegisterStudent(s.id)}
+                      className="w-4 h-4"
+                      data-testid={`register-student-${s.id}`}
+                    />
+                    <span className="text-sm text-white font-mono">{s.student_id}</span>
+                    <span className="text-sm text-slate-300">
+                      {s.full_name || `${s.first_name || ''} ${s.last_name || ''}`.trim()}
+                    </span>
+                  </label>
+                ))}
+              </div>
+            )}
+
+            <div className="flex items-center gap-2">
+              <button
+                type="button"
+                onClick={handleRegisterStudents}
+                disabled={registering || registerSelected.length === 0}
+                className="btn-primary text-sm"
+                data-testid="register-submit-btn"
+              >
+                {registering ? 'Registering...' : `Register ${registerSelected.length} student(s)`}
+              </button>
+              <button type="button" onClick={() => setRegisterTarget(null)} className="btn-secondary text-sm">Cancel</button>
+            </div>
+          </div>
         </div>
       )}
 
