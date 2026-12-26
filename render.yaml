@@ -95,8 +95,12 @@ services:
         value: resend
       - key: FACETRACK_EMAIL_API_KEY
         sync: false
+      # Test sender until your own domain is verified in Resend (Resend
+      # rejects unverified FROM domains with HTTP 403). Test mode only
+      # delivers to your Resend signup email. After domain verification,
+      # switch this to FaceTrack <noreply@yourdomain>.
       - key: DEFAULT_FROM_EMAIL
-        value: FaceTrack <noreply@facetrack.app>
+        value: FaceTrack <onboarding@resend.dev>
       # Optional: uncomment + fill to enable Sentry.
       # - key: SENTRY_DSN
       #   sync: false
