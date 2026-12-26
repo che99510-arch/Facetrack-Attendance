@@ -108,6 +108,11 @@ class ESPEmailBackend(BaseEmailBackend):
             headers = {
                 'Authorization': f'Bearer {api_key}',
                 'Content-Type': 'application/json',
+                'Accept': 'application/json',
+                # api.resend.com sits behind Cloudflare, which 403s (error
+                # 1010) requests carrying urllib's default
+                # "Python-urllib/x.y" bot signature. Identify as FaceTrack.
+                'User-Agent': 'FaceTrack/1.0 (+transactional-email)',
             }
         else:  # brevo
             payload = {
@@ -126,6 +131,8 @@ class ESPEmailBackend(BaseEmailBackend):
                 'api-key': api_key,
                 'Content-Type': 'application/json',
                 'Accept': 'application/json',
+                # Same Cloudflare rationale as the Resend branch above.
+                'User-Agent': 'FaceTrack/1.0 (+transactional-email)',
             }
 
         timeout = getattr(settings, 'EMAIL_TIMEOUT', 30)

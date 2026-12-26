@@ -269,6 +269,14 @@ class TestESPEmailBackend:
         assert captured['payload']['html'] == '<p>plain body</p>'
         assert 'test-key-123' not in json.dumps(captured['payload'])
 
+    def test_user_agent_identifies_facetrack(self, monkeypatch):
+        # Cloudflare 403s (error 1010) urllib's default bot signature.
+        for provider in ('resend', 'brevo'):
+            captured = self._send(monkeypatch, provider)
+            lowered = {k.lower(): v for k, v in captured['headers'].items()}
+            assert lowered.get('user-agent', '').startswith('FaceTrack/'), provider
+            assert 'Python-urllib' not in lowered.get('user-agent', ''), provider
+
     def test_brevo_payload(self, monkeypatch):
         captured = self._send(monkeypatch, 'brevo')
         assert captured['url'] == 'https://api.brevo.com/v3/smtp/email'
