@@ -371,6 +371,14 @@ function SessionsTab() {
                     <td className="px-4 py-3 text-slate-300">{s.total_registered}</td>
                     <td className="px-4 py-3">
                       <div className="flex items-center gap-2 flex-wrap">
+                        <Link
+                          to={`/sessions/${s.id}`}
+                          className="btn-secondary text-xs flex items-center gap-1"
+                          data-testid={`open-studio-${s.id}`}
+                        >
+                          <VideoCameraIcon className="w-3 h-3" />
+                          {s.status === 'active' ? 'Live studio' : 'Open studio'}
+                        </Link>
                         {canStart && (s.status === 'scheduled' || s.status === 'paused') && (
                           <button
                             onClick={() => handleStart(s)}

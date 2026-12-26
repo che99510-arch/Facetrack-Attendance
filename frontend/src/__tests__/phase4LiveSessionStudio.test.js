@@ -8,6 +8,7 @@ import { configureStore } from '@reduxjs/toolkit';
 import authReducer from '../store/slices/authSlice';
 import api from '../services/api';
 import LiveSessionStudio from '../pages/sessions/LiveSessionStudio';
+import SessionsWorkspace from '../pages/app/SessionsWorkspace';
 import VerificationQueuePanel from '../components/session-studio/VerificationQueuePanel';
 import { computeServerOffsetMs, computeTimerSnapshot, formatDurationHMS } from '../utils/serverTimer';
 import { playAlertTone, isAlertMuted, setAlertMuted } from '../utils/alertAudio';
@@ -401,5 +402,41 @@ describe('Phase 4 — Live Session Studio (/sessions/:id) interactive workflows'
       /Technical operators cannot verify, grade, or override attendance records/i
     );
     expect(screen.queryByTestId('accept-obs-1')).not.toBeInTheDocument();
+  });
+});
+
+describe('Phase 4 — Sessions list navigates to the Live Session Studio', () => {
+  test('each session row exposes an explicit studio button (rows are not clickable)', async () => {
+    const getSpy = jest.spyOn(api, 'get').mockImplementation((url) => {
+      if (url === '/sessions/') {
+        return Promise.resolve({ data: { data: { results: [
+          {
+            id: 'sess-1',
+            course_detail: { course_code: 'CS101' },
+            lecturer_detail: { full_name: 'Dr Smith' },
+            session_date: '2026-12-28',
+            status: 'active',
+            total_registered: 1,
+          },
+        ] } } });
+      }
+      return Promise.resolve({ data: { data: { results: [] } } });
+    });
+
+    render(
+      <Provider store={makeStore()}>
+        <MemoryRouter initialEntries={['/app/sessions']}>
+          <SessionsWorkspace />
+        </MemoryRouter>
+      </Provider>
+    );
+
+    // Regression: only the tiny course-code text linked to the studio, so
+    // clicking a row did nothing and users could not find the live camera.
+    const studioLink = await screen.findByTestId('open-studio-sess-1');
+    expect(studioLink).toHaveTextContent(/Live studio/i);
+    expect(studioLink.getAttribute('href')).toBe('/sessions/sess-1');
+
+    getSpy.mockRestore();
   });
 });
