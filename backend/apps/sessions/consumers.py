@@ -1,6 +1,7 @@
 """
 WebSocket consumer for live attendance session updates
 """
+import asyncio
 import json
 import logging
 from channels.generic.websocket import AsyncWebsocketConsumer
@@ -55,15 +56,41 @@ class AttendanceSessionConsumer(AsyncWebsocketConsumer):
             pass
 
     async def _handle_frame_submission(self, data):
-        """Queue a frame for recognition processing."""
-        from apps.recognition.tasks import process_recognition_frame
+        """Queue a frame for recognition processing.
+
+        Dispatch runs in a worker thread, fire-and-forget: on eager
+        deployments (no broker) .delay() executes the task inline, and
+        sync ORM is forbidden in the event loop (every frame died with
+        SynchronousOnlyOperation). Failures surface via the done callback.
+        """
+        from asgiref.sync import sync_to_async
         frame_b64 = data.get('frame')
-        if frame_b64:
-            process_recognition_frame.delay(
-                self.session_id,
-                frame_b64,
-                data.get('timestamp', '')
-            )
+        if not frame_b64:
+            return
+        future = asyncio.ensure_future(
+            sync_to_async(self._dispatch_frame, thread_sensitive=False)(
+                self.session_id, frame_b64, data.get('timestamp', ''))
+        )
+        future.add_done_callback(self._log_frame_failure)
+
+    @staticmethod
+    def _dispatch_frame(session_id, frame_b64, timestamp):
+        from django.db import close_old_connections
+        from apps.recognition.tasks import process_recognition_frame
+        try:
+            return process_recognition_frame.delay(
+                session_id, frame_b64, timestamp)
+        finally:
+            # Worker-pool threads are reused: never hand the next frame a
+            # stale connection (post-sleep/wake this raises on first use).
+            close_old_connections()
+
+    def _log_frame_failure(self, future):
+        try:
+            future.result()
+        except Exception:
+            logger.exception(
+                f'Frame processing failed for session {self.session_id}')
 
     # --- Group message handlers ---
 
