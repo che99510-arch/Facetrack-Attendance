@@ -19,6 +19,7 @@ from .services import (
     department_attendance_report, institution_analytics,
     exam_eligibility_report, export_attendance_csv,
     compliance_eligibility_overview, export_eligibility_summary_csv,
+    department_league_table,
 )
 
 _CAN_VIEW_REPORTS = HasPermission.require('can_view_reports')
@@ -80,6 +81,34 @@ class WeeklyTrendView(APIView):
         trend = weekly_attendance_trend(institution, weeks=weeks,
                                         department_id=department_id)
         return Response({'weeks': len(trend), 'trend': trend, 'scope': scope})
+
+
+class DepartmentTrendView(APIView):
+    """GET /api/v1/reporting/trends/departments/?weeks=8&min_sessions=3 —
+
+    per-department weekly series (chart overlay) + ranked league table.
+    """
+    permission_classes = [_CAN_VIEW_REPORTS]
+
+    def get(self, request):
+        institution = resolve_institution(request)
+        if not institution:
+            return Response({'detail': 'Institution required.'},
+                            status=status.HTTP_400_BAD_REQUEST)
+        try:
+            weeks = int(request.query_params.get('weeks', 8))
+        except (TypeError, ValueError):
+            weeks = 8
+        try:
+            min_sessions = int(request.query_params.get('min_sessions', 3))
+        except (TypeError, ValueError):
+            min_sessions = 3
+        department_id, scope = _caller_scope(request)
+        payload = department_league_table(
+            institution, weeks=weeks, min_sessions=min_sessions,
+            department_id=department_id)
+        payload['scope'] = scope
+        return Response(payload)
 
 
 class StudentSummaryView(APIView):

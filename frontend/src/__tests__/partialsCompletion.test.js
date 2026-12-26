@@ -281,6 +281,40 @@ describe('Partials — OverviewWorkspace department scope banner + trend chart',
           },
         });
       }
+      if (url.startsWith('/reporting/trends/departments/')) {
+        return Promise.resolve({
+          data: {
+            data: {
+              window_weeks: 4,
+              min_sessions: 3,
+              departments: [
+                {
+                  id: 'dept-uuid-1', code: 'CS', name: 'Computer Science',
+                  sessions: 5, present: 40, total: 50, attendance_pct: 80.0,
+                  delta_pts: 5.0, qualified: true, rank: 1,
+                  trend: [
+                    { week_start: '2026-12-14', week_label: 'Dec 14', attendance_pct: 75.0 },
+                    { week_start: '2026-12-21', week_label: 'Dec 21', attendance_pct: 95.0 },
+                  ],
+                },
+                {
+                  id: 'dept-uuid-2', code: 'MA', name: 'Mathematics',
+                  sessions: 1, present: 2, total: 10, attendance_pct: 20.0,
+                  delta_pts: null, qualified: false, rank: null,
+                  trend: [
+                    { week_start: '2026-12-14', week_label: 'Dec 14', attendance_pct: 20.0 },
+                  ],
+                },
+              ],
+            },
+          },
+        });
+      }
+      if (url === '/attendance/policies/') {
+        return Promise.resolve({
+          data: { data: { results: [{ min_eligibility_percent: 75 }] } },
+        });
+      }
       if (url === '/courses/') return Promise.resolve({ data: { data: [] } });
       if (url === '/admin-monitor/dashboard/') {
         return Promise.resolve({ data: { data: {} } });
@@ -322,5 +356,42 @@ describe('Partials — OverviewWorkspace department scope banner + trend chart',
     await waitFor(() => {
       expect(screen.getByText('Weekly Attendance Trend')).toBeInTheDocument();
     });
+  });
+
+  test('reports tab shows the week-over-week delta badge', async () => {
+    mockOverview();
+    render(
+      <Provider store={makeStore()}>
+        <MemoryRouter initialEntries={['/app/overview/reports']}>
+          <Routes>
+            <Route path="/app/overview/:tab?" element={<OverviewWorkspace />} />
+          </Routes>
+        </MemoryRouter>
+      </Provider>
+    );
+
+    await waitFor(() => {
+      expect(screen.getByTestId('trend-wow-delta')).toHaveTextContent('10 pts vs prior week');
+    });
+  });
+
+  test('reports tab renders the department league table with provisional badge', async () => {
+    mockOverview();
+    render(
+      <Provider store={makeStore()}>
+        <MemoryRouter initialEntries={['/app/overview/reports']}>
+          <Routes>
+            <Route path="/app/overview/:tab?" element={<OverviewWorkspace />} />
+          </Routes>
+        </MemoryRouter>
+      </Provider>
+    );
+
+    await waitFor(() => {
+      expect(screen.getByTestId('dept-league-table')).toBeInTheDocument();
+    });
+    expect(screen.getByText('CS — Computer Science')).toBeInTheDocument();
+    expect(screen.getByText('★ 1')).toBeInTheDocument();
+    expect(screen.getByText('Provisional')).toBeInTheDocument();
   });
 });

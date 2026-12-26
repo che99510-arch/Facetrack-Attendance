@@ -8,7 +8,8 @@ import {
   ShieldCheckIcon, ChartBarIcon, ArrowDownTrayIcon,
 } from '@heroicons/react/24/outline';
 import {
-  ResponsiveContainer, BarChart, Bar, XAxis, YAxis, Tooltip, CartesianGrid,
+  ResponsiveContainer, ComposedChart, Area, Bar, Line, XAxis, YAxis,
+  Tooltip, CartesianGrid, ReferenceLine, Legend,
 } from 'recharts';
 import api, { downloadFile, extractApiError, extractApiErrorSync } from '../../services/api';
 import { setInstitutionApplication } from '../../store/slices/authSlice';
@@ -18,6 +19,9 @@ import {
   WorkspaceHeader, WorkspaceTabs, WorkspaceSection, WorkspaceError,
 } from '../../components/common/WorkspaceHeader';
 import { hasPermission } from '../../utils/roleRoutes';
+import {
+  DEPT_CHART_COLORS, mergeDepartmentTrends, computeWeekDelta,
+} from '../../utils/reporting';
 
 /**
  * /app/overview — Workspace 1 of 5 (Stage 5 consolidation).
@@ -393,6 +397,8 @@ function LecturerOverview() {
 function ReportsTab() {
   const [analytics, setAnalytics] = useState(null);
   const [trend, setTrend] = useState([]);
+  const [deptPayload, setDeptPayload] = useState({ departments: [], minSessions: 3 });
+  const [eligibilityTarget, setEligibilityTarget] = useState(75);
   const [courses, setCourses] = useState([]);
   const [selectedCourse, setSelectedCourse] = useState('');
   const [courseReport, setCourseReport] = useState(null);
@@ -411,6 +417,26 @@ function ReportsTab() {
       .then(r => {
         const payload = r.data?.data ?? r.data;
         setTrend(payload?.trend || []);
+      })
+      .catch(() => {});
+
+    api.get('/reporting/trends/departments/', { params: { weeks: 8 } })
+      .then(r => {
+        const payload = r.data?.data ?? r.data;
+        setDeptPayload({
+          departments: payload?.departments || [],
+          minSessions: payload?.min_sessions || 3,
+        });
+      })
+      .catch(() => {});
+
+    api.get('/attendance/policies/')
+      .then(r => {
+        const list = r.data?.data?.results || r.data?.results || [];
+        const def = list.find(p => !p.course) || list[0];
+        if (def?.min_eligibility_percent != null) {
+          setEligibilityTarget(Number(def.min_eligibility_percent));
+        }
       })
       .catch(() => {});
 
@@ -454,6 +480,10 @@ function ReportsTab() {
     }
   };
 
+  const overlayDepts = (deptPayload.departments || []).slice(0, 6);
+  const chartRows = mergeDepartmentTrends(trend, overlayDepts);
+  const weekDelta = computeWeekDelta(trend);
+
   if (loadingAnalytics) return <LoadingSpinner className="h-48" />;
 
   return (
@@ -476,27 +506,121 @@ function ReportsTab() {
         </div>
       )}
 
-      {trend.length > 0 && (
+      {chartRows.length > 0 && (
         <WorkspaceSection>
           <div className="flex items-center gap-4 mb-4">
             <ChartBarIcon className="w-5 h-5 text-primary-400" />
             <h3 className="font-semibold text-white flex-1">Weekly Attendance Trend</h3>
+            {weekDelta && (
+              <span data-testid="trend-wow-delta"
+                className={`text-xs font-medium px-2 py-1 rounded ${
+                  weekDelta.delta >= 0
+                    ? 'bg-emerald-500/15 text-emerald-300'
+                    : 'bg-red-500/15 text-red-300'
+                }`}>
+                {weekDelta.delta >= 0 ? '▲' : '▼'} {Math.abs(weekDelta.delta)} pts vs prior week
+              </span>
+            )}
           </div>
-          <div className="h-64">
+          <div className="h-72">
             <ResponsiveContainer width="100%" height="100%">
-              <BarChart data={trend} margin={{ top: 8, right: 8, left: 0, bottom: 0 }}>
-                <CartesianGrid strokeDasharray="3 3" stroke="#1e293b" />
-                <XAxis dataKey="week_label" tick={{ fill: '#94a3b8', fontSize: 12 }} />
-                <YAxis tick={{ fill: '#94a3b8', fontSize: 12 }} domain={[0, 100]}
-                  tickFormatter={v => `${v}%`} />
+              <ComposedChart data={chartRows} margin={{ top: 8, right: 8, left: 0, bottom: 0 }}>
+                <defs>
+                  <linearGradient id="trendFill" x1="0" y1="0" x2="0" y2="1">
+                    <stop offset="0%" stopColor="#38bdf8" stopOpacity={0.35} />
+                    <stop offset="100%" stopColor="#38bdf8" stopOpacity={0.02} />
+                  </linearGradient>
+                </defs>
+                <CartesianGrid strokeDasharray="3 3" stroke="#1e293b" vertical={false} />
+                <XAxis dataKey="week_label" tick={{ fill: '#94a3b8', fontSize: 12 }}
+                  tickLine={false} axisLine={{ stroke: '#1e293b' }} />
+                <YAxis yAxisId="pct" tick={{ fill: '#94a3b8', fontSize: 12 }} domain={[0, 100]}
+                  tickLine={false} axisLine={false} tickFormatter={v => `${v}%`} />
+                <YAxis yAxisId="vol" orientation="right" hide domain={[0, 'dataMax + 2']} />
                 <Tooltip
-                  contentStyle={{ backgroundColor: '#0f172a', border: '1px solid #1e293b' }}
+                  contentStyle={{ backgroundColor: '#0f172a', border: '1px solid #1e293b', borderRadius: 8 }}
                   labelStyle={{ color: '#e2e8f0' }}
-                  formatter={(value, name) => name === 'attendance_pct' ? [`${value}%`, 'Attendance'] : [value, name]}
+                  formatter={(value, name) => (
+                    name === 'Sessions' ? [value, name] : [`${value}%`, name]
+                  )}
                 />
-                <Bar dataKey="attendance_pct" name="attendance_pct" fill="#38bdf8" radius={[4, 4, 0, 0]} />
-              </BarChart>
+                <Legend wrapperStyle={{ fontSize: 12 }} />
+                <ReferenceLine yAxisId="pct" y={eligibilityTarget} stroke="#fbbf24"
+                  strokeDasharray="6 4"
+                  label={{ value: `Target ${eligibilityTarget}%`, fill: '#fbbf24', fontSize: 11, position: 'insideTopRight' }} />
+                <Bar yAxisId="vol" dataKey="sessions" name="Sessions" fill="#334155"
+                  radius={[4, 4, 0, 0]} maxBarSize={28} />
+                <Area yAxisId="pct" type="monotone" dataKey="attendance_pct" name="Institution"
+                  stroke="#38bdf8" strokeWidth={2.5} fill="url(#trendFill)"
+                  dot={false} activeDot={{ r: 4 }} />
+                {overlayDepts.map((dept, i) => (
+                  <Line key={dept.id} yAxisId="pct" type="monotone" dataKey={dept.id}
+                    name={dept.code || dept.name}
+                    stroke={DEPT_CHART_COLORS[i % DEPT_CHART_COLORS.length]}
+                    strokeWidth={1.75} dot={false} connectNulls />
+                ))}
+              </ComposedChart>
             </ResponsiveContainer>
+          </div>
+        </WorkspaceSection>
+      )}
+
+      {deptPayload.departments.length > 0 && (
+        <WorkspaceSection>
+          <div className="flex items-center gap-4 mb-1">
+            <ChartBarIcon className="w-5 h-5 text-primary-400" />
+            <h3 className="font-semibold text-white flex-1">Department League Table</h3>
+          </div>
+          <p className="text-xs text-slate-400 mb-4">
+            Trailing 4 weeks · ranks departments with at least {deptPayload.minSessions} sessions;
+            fewer sessions is provisional.
+          </p>
+          <div className="overflow-x-auto">
+            <table className="w-full text-sm" data-testid="dept-league-table">
+              <thead>
+                <tr className="text-slate-400 text-left border-b border-slate-800">
+                  <th className="pb-2 pr-4">Rank</th>
+                  <th className="pb-2 pr-4">Department</th>
+                  <th className="pb-2 pr-4">Sessions</th>
+                  <th className="pb-2 pr-4">Attendance</th>
+                  <th className="pb-2">Trend (4 wks)</th>
+                </tr>
+              </thead>
+              <tbody>
+                {deptPayload.departments.map(dept => (
+                  <tr key={dept.id} className={`border-b border-slate-800/50 ${dept.rank === 1 ? 'bg-amber-400/5' : ''}`}>
+                    <td className="py-2 pr-4 text-white font-semibold">
+                      {dept.rank ? (dept.rank === 1 ? '★ 1' : dept.rank) : '—'}
+                    </td>
+                    <td className="py-2 pr-4 text-white">
+                      {dept.code ? `${dept.code} — ${dept.name}` : dept.name}
+                    </td>
+                    <td className="py-2 pr-4 text-slate-400">{dept.sessions}</td>
+                    <td className="py-2 pr-4">
+                      <div className="flex items-center gap-2">
+                        <div className="w-24 h-2 rounded bg-slate-800 overflow-hidden">
+                          <div className="h-full rounded bg-sky-400"
+                            style={{ width: `${Math.min(100, dept.attendance_pct)}%` }} />
+                        </div>
+                        <span className="text-slate-200">{dept.attendance_pct}%</span>
+                      </div>
+                    </td>
+                    <td className="py-2">
+                      <div className="flex items-center gap-2">
+                        {dept.delta_pts == null ? (
+                          <span className="text-xs text-slate-500">—</span>
+                        ) : (
+                          <span className={`text-xs font-medium ${dept.delta_pts >= 0 ? 'text-emerald-300' : 'text-red-300'}`}>
+                            {dept.delta_pts >= 0 ? '▲' : '▼'} {Math.abs(dept.delta_pts)} pts
+                          </span>
+                        )}
+                        {!dept.qualified && <span className="badge-info">Provisional</span>}
+                      </div>
+                    </td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
           </div>
         </WorkspaceSection>
       )}
@@ -554,6 +678,12 @@ function ReportsTab() {
                       <span className={`badge-${row.is_exam_eligible ? 'success' : 'danger'}`}>
                         {row.is_exam_eligible ? 'Eligible' : 'Ineligible'}
                       </span>
+                      {row.is_provisional && (
+                        <span className="badge-info ml-2"
+                          title={`${row.total_sessions} finalized sessions — eligibility firms up at 3+`}>
+                          Provisional
+                        </span>
+                      )}
                     </td>
                   </tr>
                 ))}

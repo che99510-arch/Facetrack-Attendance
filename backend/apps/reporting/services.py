@@ -5,6 +5,11 @@ All queries are read-only; no data is mutated here.
 from django.db.models import Avg, Count, Sum, Q, FloatField
 from django.db.models.functions import Coalesce
 
+# Eligibility computed from fewer finalized sessions than this is flagged
+# provisional (early-semester volatility): the number is shown, but the UI
+# badges it as not-yet-decisive.
+PROVISIONAL_MIN_SESSIONS = 3
+
 
 def student_attendance_summary(student, institution, semester=None, academic_year=None):
     """
@@ -46,6 +51,7 @@ def student_attendance_summary(student, institution, semester=None, academic_yea
             'absent': total_sessions - present_count,
             'average_percentage': round(avg_pct, 1),
             'is_exam_eligible': eligible,
+            'is_provisional': total_sessions < PROVISIONAL_MIN_SESSIONS,
             'eligibility_threshold': policy.min_eligibility_percent,
         })
     return sorted(results, key=lambda r: r['course_code'])
@@ -94,6 +100,7 @@ def course_attendance_summary(course, institution):
             'absent': total_sessions - attended,
             'average_percentage': round(avg_pct, 1),
             'is_exam_eligible': eligible,
+            'is_provisional': total_sessions < PROVISIONAL_MIN_SESSIONS,
         })
     return sorted(results, key=lambda r: r['student_number'])
 
@@ -227,6 +234,88 @@ def weekly_attendance_trend(institution, weeks=8, department_id=None):
             'attendance_pct': round(present / total * 100, 1) if total else 0.0,
         })
     return trend
+
+
+def department_league_table(institution, weeks=8, min_sessions=3,
+                            department_id=None):
+    """
+    Per-department attendance standings + weekly series for overlay charts.
+
+    Current window: trailing 4 weeks of finalized/closed sessions.
+    Delta: current-window pct minus the preceding 4-week pct (None when the
+    department has no prior-window records). Departments with fewer than
+    ``min_sessions`` sessions in the current window are listed as
+    provisional (unranked) so one lucky session cannot top the table.
+    """
+    from datetime import timedelta
+    from django.utils import timezone
+    from apps.attendance.models import AttendanceRecord
+    from apps.institutions.models import Department
+
+    weeks = max(2, min(int(weeks or 8), 26))
+    min_sessions = max(1, int(min_sessions or 3))
+    today = timezone.now().date()
+    this_monday = today - timedelta(days=today.weekday())
+    window = 4
+    cur_start = this_monday - timedelta(weeks=window - 1)
+    prev_start = cur_start - timedelta(weeks=window)
+
+    depts = Department.objects.filter(
+        institution=institution).order_by('name')
+    if department_id is not None:
+        depts = depts.filter(pk=department_id)
+
+    rows = []
+    for dept in depts:
+        base = AttendanceRecord.objects.filter(
+            session__institution=institution,
+            session__status__in=('finalized', 'closed'),
+            course__department_id=dept.id,
+        )
+        cur = base.filter(session__start_time__date__gte=cur_start)
+        prev = base.filter(session__start_time__date__gte=prev_start,
+                           session__start_time__date__lt=cur_start)
+        cur_agg = cur.aggregate(
+            total=Count('id'),
+            present=Count('id', filter=Q(status__in=('present', 'late'))))
+        prev_agg = prev.aggregate(
+            total=Count('id'),
+            present=Count('id', filter=Q(status__in=('present', 'late'))))
+        total = cur_agg['total'] or 0
+        present = cur_agg['present'] or 0
+        pct = round(present / total * 100, 1) if total else 0.0
+        prev_total = prev_agg['total'] or 0
+        prev_pct = (round((prev_agg['present'] or 0) / prev_total * 100, 1)
+                  if prev_total else None)
+        rows.append({
+            'id': str(dept.id),
+            'name': dept.name,
+            'code': dept.code,
+            'sessions': cur.values('session_id').distinct().count(),
+            'present': present,
+            'total': total,
+            'attendance_pct': pct,
+            'delta_pts': (round(pct - prev_pct, 1)
+                          if prev_pct is not None else None),
+            'qualified': False,  # set below
+            'rank': None,        # set below
+            'trend': weekly_attendance_trend(
+                institution, weeks=weeks, department_id=dept.id),
+        })
+
+    for row in rows:
+        row['qualified'] = row['sessions'] >= min_sessions
+    ranked = sorted((r for r in rows if r['qualified']),
+                    key=lambda r: (-r['attendance_pct'], r['name']))
+    for pos, row in enumerate(ranked, 1):
+        row['rank'] = pos
+    unranked = sorted((r for r in rows if not r['qualified']),
+                      key=lambda r: r['name'])
+    return {
+        'window_weeks': window,
+        'min_sessions': min_sessions,
+        'departments': ranked + unranked,
+    }
 
 
 def compliance_eligibility_overview(institution, user):

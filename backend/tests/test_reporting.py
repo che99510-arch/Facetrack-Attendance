@@ -204,3 +204,155 @@ class TestCSVExport:
         assert 'student_id' in lines[0]
         # 5 data rows + 1 header = 6 lines
         assert len(lines) == 6
+
+
+# ---------------------------------------------------------------------------
+# League table + provisional eligibility
+# ---------------------------------------------------------------------------
+
+def _make_dept_with_data(report_institution, report_faculty, code, name,
+                         sessions_spec, lecturer, classroom):
+    """Build a department + course + students + finalized sessions.
+
+    sessions_spec: list of (offset_days_ago, [percentages]).
+    """
+    from apps.courses.models import Course, CourseRegistration
+    dept = Department.objects.create(institution=report_institution,
+                                     faculty=report_faculty,
+                                     name=name, code=code)
+    course = Course.objects.create(
+        institution=report_institution, course_code=f'{code}101',
+        course_title=f'{name} intro', department=dept, credits=3)
+    width = max(len(pcts) for _, pcts in sessions_spec)
+    students = []
+    for i in range(width):
+        s = Student.objects.create(
+            institution=report_institution, student_id=f'{code}{i:03d}',
+            first_name='S', last_name=f'{i}',
+            email=f'{code.lower()}{i}@rpt.edu', department=dept)
+        CourseRegistration.objects.create(
+            institution=report_institution, student=s, course=course,
+            semester='S1', academic_year='2024/25')
+        students.append(s)
+    for offset, pcts in sessions_spec:
+        sess = _make_session(report_institution, course, lecturer,
+                             classroom, offset_days=offset)
+        _make_records(sess, students[:len(pcts)], pcts)
+    return dept, course, students
+
+
+@pytest.mark.django_db
+class TestProvisionalEligibility:
+
+    def test_two_sessions_flagged_provisional(self, report_institution,
+                                              report_course, report_lecturer,
+                                              report_classroom, five_students,
+                                              report_policy):
+        from apps.reporting.services import course_attendance_summary
+        for offset in (1, 2):
+            sess = _make_session(report_institution, report_course,
+                                 report_lecturer, report_classroom,
+                                 offset_days=offset)
+            _make_records(sess, five_students, [80, 90, 70, 85, 60])
+        rows = course_attendance_summary(report_course, report_institution)
+        assert rows and all(r['is_provisional'] for r in rows)
+
+    def test_three_sessions_clears_provisional(self, report_institution,
+                                               report_course, report_lecturer,
+                                               report_classroom, five_students,
+                                               report_policy):
+        from apps.reporting.services import course_attendance_summary
+        for offset in (1, 2, 3):
+            sess = _make_session(report_institution, report_course,
+                                 report_lecturer, report_classroom,
+                                 offset_days=offset)
+            _make_records(sess, five_students, [80, 90, 70, 85, 60])
+        rows = course_attendance_summary(report_course, report_institution)
+        assert rows and not any(r['is_provisional'] for r in rows)
+
+    def test_student_summary_flags_provisional(self, report_institution,
+                                               report_course, report_lecturer,
+                                               report_classroom, five_students,
+                                               report_policy):
+        from apps.reporting.services import student_attendance_summary
+        sess = _make_session(report_institution, report_course,
+                             report_lecturer, report_classroom)
+        _make_records(sess, five_students, [80, 90, 70, 85, 60])
+        rows = student_attendance_summary(five_students[0], report_institution)
+        assert len(rows) == 1 and rows[0]['is_provisional'] is True
+
+
+@pytest.mark.django_db
+class TestDepartmentLeague:
+
+    def _seed(self, report_institution, report_faculty, report_lecturer,
+              report_classroom):
+        alpha, _, _ = _make_dept_with_data(
+            report_institution, report_faculty, 'AA', 'Alpha',
+            [(1, [80, 80]), (2, [80, 80]), (3, [80, 80]),
+             (30, [80, 60]), (31, [80, 60])],
+            report_lecturer, report_classroom)
+        beta, _, _ = _make_dept_with_data(
+            report_institution, report_faculty, 'BB', 'Beta',
+            [(1, [90, 90])],
+            report_lecturer, report_classroom)
+        return alpha, beta
+
+    def test_ranking_and_qualifier(self, report_institution, report_faculty,
+                                   report_lecturer, report_classroom):
+        from apps.reporting.services import department_league_table
+        alpha, beta = self._seed(report_institution, report_faculty,
+                                 report_lecturer, report_classroom)
+        payload = department_league_table(report_institution)
+        assert payload['window_weeks'] == 4
+        assert payload['min_sessions'] == 3
+        rows = payload['departments']
+        assert [r['name'] for r in rows] == ['Alpha', 'Beta']
+        assert (rows[0]['rank'], rows[0]['qualified']) == (1, True)
+        assert rows[0]['sessions'] == 3
+        assert rows[0]['attendance_pct'] == 100.0
+        # One 100% session must NOT top the table: unranked provisional.
+        assert (rows[1]['rank'], rows[1]['qualified']) == (None, False)
+
+    def test_delta_compares_windows(self, report_institution, report_faculty,
+                                    report_lecturer, report_classroom):
+        from apps.reporting.services import department_league_table
+        self._seed(report_institution, report_faculty,
+                   report_lecturer, report_classroom)
+        rows = department_league_table(report_institution)['departments']
+        alpha = next(r for r in rows if r['name'] == 'Alpha')
+        # Current window 4/4 present (100%), prior window 2/4 (50%).
+        assert alpha['delta_pts'] == 50.0
+        beta = next(r for r in rows if r['name'] == 'Beta')
+        assert beta['delta_pts'] is None  # no prior-window records
+
+    def test_series_and_scoping(self, report_institution, report_faculty,
+                                report_lecturer, report_classroom):
+        from apps.reporting.services import department_league_table
+        alpha, beta = self._seed(report_institution, report_faculty,
+                                 report_lecturer, report_classroom)
+        rows = department_league_table(report_institution)['departments']
+        assert all(len(r['trend']) == 8 for r in rows)
+        scoped = department_league_table(
+            report_institution, department_id=beta.id)['departments']
+        assert [r['name'] for r in scoped] == ['Beta']
+
+    def test_department_trends_endpoint(self, report_institution,
+                                        report_faculty, report_lecturer,
+                                        report_classroom):
+        from rest_framework.test import APIClient
+        from apps.institutions.models import InstitutionMembership
+        self._seed(report_institution, report_faculty,
+                   report_lecturer, report_classroom)
+        admin = User.objects.create_user(
+            email='repadmin@rpt.edu', username='repadmin', password='p',
+            role='school_admin', institution=report_institution,
+            is_verified=True)
+        InstitutionMembership.objects.create(
+            user=admin, institution=report_institution,
+            role='school_admin', is_default=True)
+        client = APIClient()
+        client.force_authenticate(user=admin)
+        r = client.get('/api/v1/reporting/trends/departments/')
+        assert r.status_code == 200, r.content[:400]
+        assert [d['name'] for d in r.data['departments']] == ['Alpha', 'Beta']
