@@ -602,4 +602,78 @@ describe('Phase 3 — Flat SectionSlot (Cross-Listed / Shared) & Live Sample-Ses
     getSpy.mockRestore();
     postSpy.mockRestore();
   });
+
+  test('RosterBulkPanel Enroll drawer grants consent, uploads photos, and trains', async () => {
+    let granted = false;
+    const getSpy = jest.spyOn(api, 'get').mockImplementation((url) => {
+      if (url === '/students/') {
+        return Promise.resolve({
+          data: { data: { results: [
+            { id: 's-1', student_id: 'HT001', full_name: 'Amina Njoya', embedding_trained: false },
+          ], total_pages: 1 } },
+        });
+      }
+      if (url === '/students/s-1/') {
+        return Promise.resolve({
+          data: { data: { id: 's-1', student_id: 'HT001', full_name: 'Amina Njoya',
+            photos: [], embedding_trained: false } },
+        });
+      }
+      if (url === '/embeddings/consent/s-1/') {
+        return Promise.resolve({
+          data: { data: { consent_state: granted ? 'granted' : 'pending' } },
+        });
+      }
+      return Promise.resolve({ data: { data: { results: [] } } });
+    });
+    const postSpy = jest.spyOn(api, 'post').mockImplementation((url) => {
+      if (url === '/embeddings/consent/s-1/') {
+        granted = true;
+        return Promise.resolve({ data: { data: { status: 'granted' } } });
+      }
+      return Promise.resolve({ data: { data: {} } });
+    });
+
+    const store = makeStore();
+    render(
+      <Provider store={store}>
+        <MemoryRouter>
+          <RosterBulkPanel />
+        </MemoryRouter>
+      </Provider>
+    );
+
+    expect(await screen.findByText('Amina Njoya')).toBeInTheDocument();
+    fireEvent.click(screen.getByTestId('enroll-student-s-1'));
+    expect(await screen.findByTestId('enroll-drawer')).toBeInTheDocument();
+    expect(await screen.findByTestId('enroll-consent-badge')).toHaveTextContent(/pending/i);
+
+    fireEvent.click(screen.getByTestId('enroll-grant-consent-btn'));
+    await waitFor(() => {
+      expect(postSpy).toHaveBeenCalledWith('/embeddings/consent/s-1/', { action: 'grant' });
+    });
+    expect(await screen.findByText('Granted')).toBeInTheDocument();
+
+    const file = new File(['face-bytes'], 'face.jpg', { type: 'image/jpeg' });
+    fireEvent.change(screen.getByTestId('enroll-photo-input'), { target: { files: [file] } });
+    fireEvent.click(screen.getByTestId('enroll-upload-btn'));
+    await waitFor(() => {
+      expect(postSpy).toHaveBeenCalledWith(
+        '/students/s-1/photos/',
+        expect.any(FormData),
+        expect.objectContaining({ headers: expect.objectContaining({ 'Content-Type': 'multipart/form-data' }) }),
+      );
+    });
+    const fd = postSpy.mock.calls.find((c) => c[0] === '/students/s-1/photos/')[1];
+    expect(fd.get('photo_source')).toBe('manual_upload');
+    expect(fd.get('photos')).toBe(file);
+
+    fireEvent.click(screen.getByTestId('enroll-train-btn'));
+    await waitFor(() => {
+      expect(postSpy).toHaveBeenCalledWith('/embeddings/train/s-1/');
+    });
+
+    getSpy.mockRestore();
+    postSpy.mockRestore();
+  });
 });

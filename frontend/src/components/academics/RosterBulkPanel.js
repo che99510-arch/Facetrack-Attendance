@@ -80,6 +80,15 @@ export default function RosterBulkPanel({ orgFilter = {}, onDataChanged, initial
     return `${y}/${y + 1}`;
   });
 
+  // Individual enrollment drawer state (photos + consent + train)
+  const [enrollTarget, setEnrollTarget] = useState(null);
+  const [enrollDetail, setEnrollDetail] = useState(null);
+  const [enrollConsent, setEnrollConsent] = useState(null);
+  const [loadingEnroll, setLoadingEnroll] = useState(false);
+  const [enrollFiles, setEnrollFiles] = useState([]);
+  const [uploadingPhotos, setUploadingPhotos] = useState(false);
+  const [consentBusy, setConsentBusy] = useState(false);
+
   useEffect(() => {
     setSelectedDept(orgFilter.department_id || '');
     setSelectedLevel(orgFilter.level_id || '');
@@ -172,6 +181,70 @@ export default function RosterBulkPanel({ orgFilter = {}, onDataChanged, initial
       toast.error(extractApiErrorSync(err, 'Could not register students'));
     } finally {
       setRegistering(false);
+    }
+  };
+
+  const refreshEnrollDrawer = async (studentId) => {
+    try {
+      const [detailRes, consentRes] = await Promise.all([
+        api.get(`/students/${studentId}/`),
+        api.get(`/embeddings/consent/${studentId}/`).catch(() => null),
+      ]);
+      setEnrollDetail(detailRes.data?.data || detailRes.data || null);
+      setEnrollConsent(consentRes ? (consentRes.data?.data || consentRes.data || null) : null);
+    } catch (err) {
+      toast.error(extractApiErrorSync(err, 'Failed to load enrollment state'));
+    }
+  };
+
+  const openEnrollDrawer = async (student) => {
+    setEnrollTarget(student);
+    setEnrollDetail(null);
+    setEnrollConsent(null);
+    setEnrollFiles([]);
+    setLoadingEnroll(true);
+    await refreshEnrollDrawer(student.id);
+    setLoadingEnroll(false);
+  };
+
+  const handleConsentAction = async (action) => {
+    if (!enrollTarget) return;
+    setConsentBusy(true);
+    try {
+      await api.post(`/embeddings/consent/${enrollTarget.id}/`, { action });
+      toast.success(action === 'grant' ? 'Biometric consent granted.' : 'Biometric consent withdrawn.');
+      await refreshEnrollDrawer(enrollTarget.id);
+      fetchStudents(search, page);
+      onDataChanged?.();
+    } catch (err) {
+      toast.error(extractApiErrorSync(err, 'Could not update consent'));
+    } finally {
+      setConsentBusy(false);
+    }
+  };
+
+  const handlePhotoUpload = async () => {
+    if (!enrollTarget || enrollFiles.length === 0) {
+      toast.error('Choose at least one photo.');
+      return;
+    }
+    setUploadingPhotos(true);
+    try {
+      const fd = new FormData();
+      enrollFiles.forEach((f) => fd.append('photos', f));
+      fd.append('photo_source', 'manual_upload');
+      await api.post(`/students/${enrollTarget.id}/photos/`, fd, {
+        headers: { 'Content-Type': 'multipart/form-data' },
+      });
+      toast.success(`Uploaded ${enrollFiles.length} photo(s). Training started.`);
+      setEnrollFiles([]);
+      await refreshEnrollDrawer(enrollTarget.id);
+      fetchStudents(search, page);
+      onDataChanged?.();
+    } catch (err) {
+      toast.error(extractApiErrorSync(err, 'Photo upload failed'));
+    } finally {
+      setUploadingPhotos(false);
     }
   };
 
@@ -490,6 +563,16 @@ export default function RosterBulkPanel({ orgFilter = {}, onDataChanged, initial
                           {canTrain && (
                             <button
                               type="button"
+                              onClick={() => openEnrollDrawer(s)}
+                              className="text-xs text-primary-400 hover:text-primary-300 font-semibold"
+                              data-testid={`enroll-student-${s.id}`}
+                            >
+                              Enroll
+                            </button>
+                          )}
+                          {canTrain && (
+                            <button
+                              type="button"
                               onClick={() => handleTrainEmbedding(s.id, s.full_name)}
                               disabled={training[s.id]}
                               className="text-xs text-primary-400 hover:text-primary-300 disabled:opacity-50"
@@ -622,6 +705,143 @@ export default function RosterBulkPanel({ orgFilter = {}, onDataChanged, initial
               </div>
             </div>
           )}
+        </div>
+      )}
+
+      {/* Individual enrollment drawer (photos + consent + train) */}
+      {enrollTarget && (
+        <div
+          className="fixed inset-0 z-[60] flex justify-end bg-black/60"
+          onClick={() => setEnrollTarget(null)}
+          role="dialog"
+          aria-modal="true"
+          aria-labelledby="enroll-drawer-title"
+        >
+          <div
+            className="w-full max-w-xl bg-slate-900 border-l border-slate-700 h-full overflow-y-auto p-6 space-y-5"
+            onClick={(e) => e.stopPropagation()}
+            data-testid="enroll-drawer"
+          >
+            <div className="flex items-start justify-between gap-3">
+              <div>
+                <h3 id="enroll-drawer-title" className="text-lg font-semibold text-white flex items-center gap-2">
+                  <PhotoIcon className="w-5 h-5 text-primary-400" />
+                  Enroll {enrollTarget.full_name || enrollTarget.student_id}
+                </h3>
+                <p className="text-xs text-slate-400 mt-1">
+                  1) Grant consent · 2) Upload face photos (training starts automatically) · 3) Verify Trained badge.
+                </p>
+              </div>
+              <button type="button" onClick={() => setEnrollTarget(null)} className="text-slate-400 hover:text-white" aria-label="Close enrollment drawer">
+                <XMarkIcon className="w-5 h-5" />
+              </button>
+            </div>
+
+            {loadingEnroll ? (
+              <LoadingSpinner className="h-24" />
+            ) : (
+              <>
+                <div className="rounded-lg border border-slate-800 bg-slate-950/60 p-4 space-y-2.5">
+                  <div className="flex items-center justify-between gap-2 flex-wrap">
+                    <p className="text-sm font-medium text-white">Step 1 — Biometric consent</p>
+                    {String(enrollConsent?.consent_state || '').toLowerCase() === 'granted' ? (
+                      <span className="badge-success" data-testid="enroll-consent-badge">Granted</span>
+                    ) : (
+                      <span className="badge-warning" data-testid="enroll-consent-badge">
+                        {enrollConsent?.consent_state || 'Not granted'}
+                      </span>
+                    )}
+                  </div>
+                  <div className="flex items-center gap-2">
+                    <button
+                      type="button"
+                      onClick={() => handleConsentAction('grant')}
+                      disabled={consentBusy}
+                      className="btn-primary text-sm"
+                      data-testid="enroll-grant-consent-btn"
+                    >
+                      {consentBusy ? 'Saving...' : 'Grant consent'}
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => handleConsentAction('withdraw')}
+                      disabled={consentBusy}
+                      className="btn-secondary text-sm"
+                      data-testid="enroll-withdraw-consent-btn"
+                    >
+                      Withdraw
+                    </button>
+                  </div>
+                </div>
+
+                <div className="rounded-lg border border-slate-800 bg-slate-950/60 p-4 space-y-2.5">
+                  <p className="text-sm font-medium text-white">Step 2 — Face photos</p>
+                  {(enrollDetail?.photos || []).length > 0 ? (
+                    <ul className="text-xs text-slate-300 space-y-1">
+                      {(enrollDetail.photos || []).map((p) => (
+                        <li key={p.id} className="flex items-center justify-between gap-2 px-2 py-1 rounded bg-slate-900">
+                          <span className="font-mono">{String(p.photo || '').split('/').pop() || p.id}</span>
+                          <span className="text-slate-500">
+                            {p.photo_source || 'upload'}
+                            {p.quality_score != null ? ` · quality ${Number(p.quality_score).toFixed(2)}` : ''}
+                          </span>
+                        </li>
+                      ))}
+                    </ul>
+                  ) : (
+                    <p className="text-xs text-slate-500">No photos yet. Upload 1–3 clear front-facing photos (JPG/PNG).</p>
+                  )}
+                  <input
+                    type="file"
+                    accept="image/jpeg,image/png,image/jpg"
+                    multiple
+                    onChange={(e) => setEnrollFiles(Array.from(e.target.files || []))}
+                    className="input text-xs"
+                    data-testid="enroll-photo-input"
+                  />
+                  <button
+                    type="button"
+                    onClick={handlePhotoUpload}
+                    disabled={uploadingPhotos || enrollFiles.length === 0}
+                    className="btn-primary text-sm"
+                    data-testid="enroll-upload-btn"
+                  >
+                    {uploadingPhotos ? 'Uploading & training...' : `Upload ${enrollFiles.length} photo(s)`}
+                  </button>
+                  <p className="text-xs text-slate-500">
+                    First upload also downloads the recognition model — allow several minutes, then check the badge below.
+                  </p>
+                </div>
+
+                <div className="rounded-lg border border-slate-800 bg-slate-950/60 p-4 flex items-center justify-between gap-2 flex-wrap">
+                  <div>
+                    <p className="text-sm font-medium text-white">Step 3 — Face template</p>
+                    <p className="text-xs text-slate-500 mt-0.5">
+                      {enrollDetail?.embedding_trained
+                        ? 'Template ready — this student can be recognized.'
+                        : 'No template yet — upload photos (auto-trains) or retrain.'}
+                    </p>
+                  </div>
+                  {enrollDetail?.embedding_trained ? (
+                    <span className="badge-success" data-testid="enroll-trained-badge">Trained</span>
+                  ) : (
+                    <button
+                      type="button"
+                      onClick={async () => {
+                        await handleTrainEmbedding(enrollTarget.id, enrollTarget.full_name || enrollTarget.student_id);
+                        refreshEnrollDrawer(enrollTarget.id);
+                      }}
+                      disabled={training[enrollTarget.id]}
+                      className="btn-secondary text-sm"
+                      data-testid="enroll-train-btn"
+                    >
+                      {training[enrollTarget.id] ? 'Queuing...' : 'Train now'}
+                    </button>
+                  )}
+                </div>
+              </>
+            )}
+          </div>
         </div>
       )}
 
