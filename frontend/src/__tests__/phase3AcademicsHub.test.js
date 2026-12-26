@@ -425,6 +425,55 @@ describe('Phase 3 — Flat SectionSlot (Cross-Listed / Shared) & Live Sample-Ses
     postSpy.mockRestore();
   });
 
+  test('TimetablesRoomsPanel assigns a lecturer when creating a rigid timetable entry', async () => {
+    const getSpy = jest.spyOn(api, 'get').mockImplementation((url) => {
+      if (url.startsWith('/users/')) {
+        return Promise.resolve({ data: { data: { results: [
+          { id: 'lec-1', full_name: 'Dr Smith', email: 'smith@univ.edu', role: 'lecturer' },
+        ] } } });
+      }
+      if (url === '/courses/') {
+        return Promise.resolve({ data: { data: { results: [
+          { id: 'crs-1', course_code: 'CS101', course_title: 'Intro to CS' },
+        ] } } });
+      }
+      return Promise.resolve({ data: { data: { results: [] } } });
+    });
+    const postSpy = jest.spyOn(api, 'post').mockResolvedValueOnce({
+      data: { data: { id: 'tt-1', course: 'crs-1', lecturer: 'lec-1' } },
+    });
+
+    render(
+      <Provider store={makeStore()}>
+        <MemoryRouter>
+          <TimetablesRoomsPanel />
+        </MemoryRouter>
+      </Provider>
+    );
+
+    expect(await screen.findByTestId('timetables-rooms-panel')).toBeInTheDocument();
+    // Regression: the form once had no lecturer input, so every rigid
+    // timetable save 400d (lecturer is required) and lecturers could never
+    // be assigned to courses.
+    expect(getSpy).toHaveBeenCalledWith('/users/?role=lecturer');
+    fireEvent.click(screen.getByRole('button', { name: /Timetables \(/i }));
+    fireEvent.click(screen.getByTestId('timetables-action-btn'));
+
+    fireEvent.change(screen.getByLabelText(/^Course$/i), { target: { value: 'crs-1' } });
+    fireEvent.change(screen.getByLabelText(/^Lecturer$/i), { target: { value: 'lec-1' } });
+    fireEvent.click(screen.getByRole('button', { name: /Create timetable entry/i }));
+
+    await waitFor(() => {
+      expect(postSpy).toHaveBeenCalledWith('/timetables/', expect.objectContaining({
+        course: 'crs-1',
+        lecturer: 'lec-1',
+      }));
+    });
+
+    getSpy.mockRestore();
+    postSpy.mockRestore();
+  });
+
   test('PoliciesPreviewPanel renders live sample-session policy preview and re-evaluates on threshold edit', async () => {
     const existingPolicy = {
       id: 'pol-1',

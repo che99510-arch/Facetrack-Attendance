@@ -22,6 +22,7 @@ export default function TimetablesRoomsPanel({ onDataChanged }) {
   const [timetables, setTimetables] = useState([]);
   const [classrooms, setClassrooms] = useState([]);
   const [courses, setCourses] = useState([]);
+  const [lecturers, setLecturers] = useState([]);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState(null);
 
@@ -61,12 +62,14 @@ export default function TimetablesRoomsPanel({ onDataChanged }) {
       api.get('/timetables/').catch(() => ({ data: { data: { results: [] } } })),
       api.get('/sessions/classrooms/').catch(() => ({ data: { data: { results: [] } } })),
       api.get('/courses/').catch(() => ({ data: { data: { results: [] } } })),
+      api.get('/users/?role=lecturer').catch(() => ({ data: { data: { results: [] } } })),
     ])
-      .then(([secRes, ttRes, roomRes, crsRes]) => {
+      .then(([secRes, ttRes, roomRes, crsRes, lecRes]) => {
         setSections(secRes.data?.data?.results || secRes.data?.results || []);
         setTimetables(ttRes.data?.data?.results || ttRes.data?.results || []);
         setClassrooms(roomRes.data?.data?.results || roomRes.data?.results || []);
         setCourses(crsRes.data?.data?.results || crsRes.data?.results || []);
+        setLecturers(lecRes.data?.data?.results || lecRes.data?.results || []);
       })
       .catch((err) => setError(extractApiErrorSync(err, 'Failed to load timetables and rooms')))
       .finally(() => setLoading(false));
@@ -129,6 +132,10 @@ export default function TimetablesRoomsPanel({ onDataChanged }) {
       if (!payload.lecturer) delete payload.lecturer;
       await api.post('/timetables/', payload);
       toast.success('Timetable entry created');
+      setTtForm({
+        course: '', lecturer: '', classroom: '', day_of_week: 'monday',
+        start_time: '09:00', end_time: '10:00', semester: '2026-S1', academic_year: '2026/2027',
+      });
       setShowTimetableForm(false);
       loadAll();
       onDataChanged?.();
@@ -345,6 +352,16 @@ export default function TimetablesRoomsPanel({ onDataChanged }) {
                     onChange={(e) => setTtForm((p) => ({ ...p, course: e.target.value }))}>
                     <option value="" disabled>Select course...</option>
                     {courses.map((c) => <option key={c.id} value={c.id}>{c.course_code} — {c.course_title}</option>)}
+                  </select>
+                </div>
+                <div>
+                  <label className="block text-xs text-slate-400 mb-1" htmlFor="tt-lecturer">Lecturer</label>
+                  <select id="tt-lecturer" required className="input text-sm" value={ttForm.lecturer}
+                    onChange={(e) => setTtForm((p) => ({ ...p, lecturer: e.target.value }))}>
+                    <option value="" disabled>Select lecturer...</option>
+                    {lecturers.map((l) => (
+                      <option key={l.id} value={l.id}>{l.full_name || l.email} — {l.email}</option>
+                    ))}
                   </select>
                 </div>
                 <div>
