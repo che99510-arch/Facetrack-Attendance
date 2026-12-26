@@ -8,6 +8,7 @@ import { configureStore } from '@reduxjs/toolkit';
 import authReducer, { setInstitutionApplication } from '../../store/slices/authSlice';
 import InstitutionStatusBanner from './InstitutionStatusBanner';
 import api, { API_BASE_URL, extractApiError, resolveApiUrl } from '../../services/api';
+import { resolveWsBase } from '../../services/websocket';
 
 jest.mock('react-hot-toast', () => {
   const fn = jest.fn();
@@ -171,5 +172,22 @@ describe('Phase 1 frontend stabilization checks', () => {
     });
     store.dispatch(setInstitutionApplication({ status: 'suspended', is_operational: false }));
     expect(store.getState().auth.user.institution_status).toBe('suspended');
+  });
+
+  test('resolveWsBase derives the WS origin from REACT_APP_API_URL, not the static host', () => {
+    // Split hosting: page served from the static site, API on its own host.
+    // The WS base must point at daphne, never the static host (its 200s fail
+    // the WS handshake with "Unexpected response code: 200").
+    expect(resolveWsBase({
+      apiUrl: 'https://facetrack-api-29nd.onrender.com/api/v1',
+      loc: { hostname: 'facetrack-web.onrender.com', host: 'facetrack-web.onrender.com', protocol: 'https:' },
+    })).toBe('wss://facetrack-api-29nd.onrender.com');
+    // Explicit REACT_APP_WS_URL still wins.
+    expect(resolveWsBase({ wsUrl: 'wss://ws.school.edu/', apiUrl: 'https://api.school.edu/api/v1' }))
+      .toBe('wss://ws.school.edu');
+    // Local dev fallback unchanged.
+    expect(resolveWsBase({
+      apiUrl: '', loc: { hostname: 'localhost', host: 'localhost:3000', protocol: 'http:' },
+    })).toBe('ws://localhost:8000');
   });
 });

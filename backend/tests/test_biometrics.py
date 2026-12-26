@@ -153,3 +153,31 @@ class TestBiometricConsent:
         from apps.embeddings.tasks import train_student_embeddings
         result = train_student_embeddings(str(student_fixture.id))
         assert result['status'] == 'blocked'
+
+
+# ---------------------------------------------------------------------------
+# Training dispatch: never block the HTTP response (eager deployments have no
+# worker, so the first training run downloads ~275MB inline and the server
+# kills the request). Broker deployments keep .delay() semantics.
+# ---------------------------------------------------------------------------
+
+class TestDispatchStudentTraining:
+    def test_eager_mode_runs_task_in_background_thread(self, settings):
+        from apps.embeddings.tasks import dispatch_student_training
+        settings.CELERY_TASK_ALWAYS_EAGER = True
+        with patch(
+            'apps.embeddings.tasks.train_student_embeddings.apply'
+        ) as apply_mock:
+            thread = dispatch_student_training('student-123')
+            thread.join(timeout=10)
+            assert not thread.is_alive()
+        apply_mock.assert_called_once_with(args=['student-123'])
+
+    def test_broker_mode_uses_delay(self, settings):
+        from apps.embeddings.tasks import dispatch_student_training
+        settings.CELERY_TASK_ALWAYS_EAGER = False
+        with patch(
+            'apps.embeddings.tasks.train_student_embeddings.delay'
+        ) as delay_mock:
+            dispatch_student_training('student-123')
+        delay_mock.assert_called_once_with('student-123')

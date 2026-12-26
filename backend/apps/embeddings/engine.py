@@ -99,14 +99,15 @@ def _get_insight_app():
                            'test double — E2E/CI only, never production).')
             return _insight_app
         import insightface
+        pack = FACE_SETTINGS['EMBEDDING_MODEL']
         app = insightface.app.FaceAnalysis(
-            name='buffalo_l',           # best accuracy, runs on CPU
+            name=pack,
             providers=['CPUExecutionProvider'],
         )
         # ctx_id=-1 → CPU; det_size controls detection resolution
         app.prepare(ctx_id=-1, det_size=(640, 640))
         _insight_app = app
-        logger.info('InsightFace FaceAnalysis (buffalo_l) initialised on CPU')
+        logger.info(f'InsightFace FaceAnalysis ({pack}) initialised on CPU')
     return _insight_app
 
 

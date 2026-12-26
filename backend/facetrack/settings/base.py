@@ -306,7 +306,10 @@ FACE_RECOGNITION = {
     'FRAME_CAPTURE_INTERVAL': config('FRAME_CAPTURE_INTERVAL', default=2, cast=int),
     'MAX_FRAME_WIDTH': config('MAX_FRAME_WIDTH', default=640, cast=int),
     'MAX_FRAME_HEIGHT': config('MAX_FRAME_HEIGHT', default=640, cast=int),
-    'EMBEDDING_MODEL': 'buffalo_l',          # InsightFace model pack
+    # InsightFace model pack. buffalo_l (default) is the most accurate CPU pack;
+    # buffalo_s is smaller/faster if a memory-constrained host (e.g. Render
+    # free, 512MB) struggles to load buffalo_l.
+    'EMBEDDING_MODEL': config('FACE_MODEL_PACK', default='buffalo_l'),
     # Test-double selector (env FACE_ENGINE_BACKEND). 'insightface' (default)
     # loads the real buffalo_l model; 'stub' returns deterministic synthetic
     # embeddings for E2E/CI where the model pack cannot be downloaded. The stub

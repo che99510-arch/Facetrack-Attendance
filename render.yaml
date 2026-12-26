@@ -23,6 +23,8 @@
 #   4. Set REACT_APP_API_URL on facetrack-web to
 #      https://<your-api-host>.onrender.com/api/v1 BEFORE its first build
 #      (CRA inlines it at build time — changing it later needs a redeploy).
+#      WebSocket URLs derive from this origin automatically, so no
+#      REACT_APP_WS_URL is needed on split hosting.
 #   5. Dashboard → facetrack-web → Redirects/Rewrites: add  /* → /index.html
 #      (Rewrite) so React Router deep links work.
 #   6. Optional: switch receipt signing to Ed25519 by pasting a PEM into

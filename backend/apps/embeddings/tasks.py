@@ -3,10 +3,53 @@ Celery tasks for face embedding training (M4 — consent-gated, encrypted).
 """
 import logging
 import os
+import threading
 from celery import shared_task
+from django.conf import settings
+from django.db import close_old_connections
 from django.utils import timezone
 
 logger = logging.getLogger('recognition')
+
+
+def _run_training_off_request(student_id: str):
+    """Execute the training task with full eager semantics, off the request cycle."""
+    close_old_connections()
+    try:
+        train_student_embeddings.apply(args=[str(student_id)])
+    except Exception:
+        logger.exception(
+            f'Background embedding training crashed for student {student_id}')
+    finally:
+        close_old_connections()
+
+
+def dispatch_student_training(student_id: str):
+    """
+    Queue embedding training without blocking the HTTP response.
+
+    Broker deployments: .delay() to the recognition queue (unchanged).
+    Eager deployments (no Redis/worker, e.g. Render free tier): run the task
+    in a daemon thread. The first run downloads the ~275MB InsightFace model
+    pack, which previously executed inline and got the upload request killed
+    by the server before it could respond.
+
+    Returns the AsyncResult (broker mode) or Thread (eager mode) so callers
+    and tests can observe completion.
+    """
+    if getattr(settings, 'CELERY_TASK_ALWAYS_EAGER', False):
+        thread = threading.Thread(
+            target=_run_training_off_request,
+            args=(str(student_id),),
+            name=f'train-embeddings-{student_id}',
+            daemon=True,
+        )
+        thread.start()
+        logger.info(
+            f'Embedding training dispatched to background thread '
+            f'for student {student_id}')
+        return thread
+    return train_student_embeddings.delay(str(student_id))
 
 
 @shared_task(bind=True, queue='recognition', max_retries=3)

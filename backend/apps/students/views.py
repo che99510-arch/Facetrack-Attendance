@@ -9,7 +9,7 @@ from django_filters.rest_framework import DjangoFilterBackend
 from rest_framework.filters import SearchFilter, OrderingFilter
 from facetrack.permissions import IsSuperAdmin, IsAdminOrLecturer, HasPermission
 from facetrack.tenancy import get_institution_queryset, scope_to_department
-from apps.embeddings.tasks import train_student_embeddings
+from apps.embeddings.tasks import dispatch_student_training
 from .models import Student, StudentPhoto
 from .serializers import (
     StudentSerializer, StudentListSerializer,

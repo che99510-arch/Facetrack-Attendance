@@ -10,17 +10,35 @@
  *   - Notifications simply won't update in real-time (polling falls back).
  *   - Live session frames still work via the same WS path once Daphne is up.
  *
- * Production / Docker: set REACT_APP_WS_URL=ws://your-host in .env.
+ * Production / Docker: set REACT_APP_WS_URL=ws://your-host in .env, or just
+ * set REACT_APP_API_URL — the WS base is derived from its origin (daphne
+ * serves HTTP + WebSocket on the same host). Never derive from
+ * window.location: on split hosting (static site + API service) that points
+ * at the static host, whose 200 responses fail the WS handshake.
  */
 
-function resolveWsBase() {
-  const configured = (process.env.REACT_APP_WS_URL || '').trim();
+export function resolveWsBase({ wsUrl, apiUrl, loc } = {}) {
+  const configured = (wsUrl ?? process.env.REACT_APP_WS_URL ?? '').trim();
   if (configured) return configured.replace(/\/+$/, '');
-  if (typeof window !== 'undefined') {
-    const host = window.location.hostname;
+  const api = (apiUrl ?? process.env.REACT_APP_API_URL ?? '').trim();
+  if (api) {
+    try {
+      const parsed = new URL(api);
+      parsed.protocol = parsed.protocol === 'https:' ? 'wss:' : 'ws:';
+      parsed.pathname = '/';
+      parsed.search = '';
+      parsed.hash = '';
+      return parsed.toString().replace(/\/+$/, '');
+    } catch (_) {
+      // Invalid API URL — fall through to location-based resolution.
+    }
+  }
+  const locationLike = loc ?? (typeof window !== 'undefined' ? window.location : null);
+  if (locationLike) {
+    const host = locationLike.hostname;
     if (host && host !== 'localhost' && host !== '127.0.0.1') {
-      const proto = window.location.protocol === 'https:' ? 'wss:' : 'ws:';
-      return `${proto}//${window.location.host}`;
+      const proto = locationLike.protocol === 'https:' ? 'wss:' : 'ws:';
+      return `${proto}//${locationLike.host}`;
     }
   }
   return 'ws://localhost:8000';

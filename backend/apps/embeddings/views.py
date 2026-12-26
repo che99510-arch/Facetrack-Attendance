@@ -120,7 +120,7 @@ class TrainStudentEmbeddingView(APIView):
                 {'detail': 'Biometric consent has not been granted for this student.'},
                 status=status.HTTP_403_FORBIDDEN)
 
-        train_student_embeddings.delay(str(student.id))
+        dispatch_student_training(str(student.id))
         return Response({
             'student_id': str(student.id),
             'status': 'queued',
