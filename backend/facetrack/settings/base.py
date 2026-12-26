@@ -310,12 +310,22 @@ FACE_RECOGNITION = {
     # buffalo_s is smaller/faster if a memory-constrained host (e.g. Render
     # free, 512MB) struggles to load buffalo_l.
     'EMBEDDING_MODEL': config('FACE_MODEL_PACK', default='buffalo_l'),
-    # Test-double selector (env FACE_ENGINE_BACKEND). 'insightface' (default)
-    # loads the real buffalo_l model; 'stub' returns deterministic synthetic
-    # embeddings for E2E/CI where the model pack cannot be downloaded. The stub
-    # refuses to initialise unless DEBUG is True — it can never run in prod.
+    # Backend selector (env FACE_ENGINE_BACKEND). 'insightface' (default) loads
+    # the real buffalo pack (512-D, needs ~2GB RAM at load). 'opencv' uses
+    # YuNet+SFace (128-D, ~39MB, fits 512MB hosts — the free-tier backend).
+    # 'stub' returns deterministic synthetic embeddings for E2E/CI where no
+    # model can be downloaded. The stub refuses to initialise unless DEBUG is
+    # True — it can never run in prod. Templates are NOT interchangeable
+    # between backends: switching backends requires retraining.
     'ENGINE_BACKEND': config('FACE_ENGINE_BACKEND', default='insightface'),
-    'EMBEDDING_DIM': 512,                    # ArcFace R100 embedding dimension
+    # Local cache for downloaded recognition models (the OpenCV backend uses
+    # this dir; InsightFace uses ~/.insightface). Ephemeral on hosts without
+    # a persistent disk — the OpenCV pack re-downloads in seconds.
+    'MODEL_DIR': config('FACE_MODEL_DIR', default='~/.facetrack_models'),
+    # Mirror overrides for air-gapped deployments (default: OpenCV model zoo).
+    'OPENCV_YUNET_URL': config('FACE_OPENCV_YUNET_URL', default=''),
+    'OPENCV_SFACE_URL': config('FACE_OPENCV_SFACE_URL', default=''),
+    'EMBEDDING_DIM': 512,  # ArcFace R100 dim; active dim is engine.get_embedding_dim()
     'RECOGNITION_TOLERANCE': 0.35,           # kept for reference; use LOW_CONFIDENCE_THRESHOLD
     'EMBEDDING_CACHE_TTL': 3600,
     'MAX_PHOTOS_PER_STUDENT': 10,

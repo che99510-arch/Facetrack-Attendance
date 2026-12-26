@@ -23,10 +23,23 @@ Confidence score mapping:
     ≥ 0.50  → high confidence (auto-accept)
     ≥ 0.35  → low confidence (pending verification)
     < 0.35  → unknown
+
+Selectable backends (env FACE_ENGINE_BACKEND):
+  insightface (default) — buffalo pack, 512-D ArcFace. Most accurate;
+    needs ~2GB RAM at load, so it cannot initialise on 512MB hosts.
+  opencv — YuNet detection + SFace recognition, 128-D. ~39MB download,
+    tens of MB RAM; LFW 99.60% at cosine ≥ 0.363. Trial / small-host
+    backend. Templates are NOT interchangeable between backends —
+    switching backends requires retraining (photos + roster carry over).
+  stub — deterministic test double (DEBUG-gated, never production).
 """
 from __future__ import annotations
 import logging
+import os
+import shutil
 import threading
+import urllib.request
+from pathlib import Path
 import numpy as np
 import cv2
 from django.conf import settings
@@ -37,8 +50,30 @@ logger = logging.getLogger('recognition')
 FACE_SETTINGS = settings.FACE_RECOGNITION
 EMBEDDING_CACHE_TTL = FACE_SETTINGS['EMBEDDING_CACHE_TTL']
 
-# InsightFace model dimensions
-EMBEDDING_DIM = 512
+# OpenCV DNN backend (YuNet detection + SFace recognition).
+# ~39MB total download, tens of MB RAM — fits hosts where InsightFace packs
+# (>150MB download, >512MB RAM at load) cannot initialise, e.g. Render free.
+# Models: https://github.com/opencv/opencv_zoo (YuNet: MIT, SFace: Apache-2.0)
+OPENCV_YUNET_FILENAME = 'face_detection_yunet_2023mar.onnx'
+OPENCV_SFACE_FILENAME = 'face_recognition_sface_2021dec.onnx'
+OPENCV_YUNET_URL = (
+    'https://github.com/opencv/opencv_zoo/raw/main/models/'
+    f'face_detection_yunet/{OPENCV_YUNET_FILENAME}')
+OPENCV_SFACE_URL = (
+    'https://github.com/opencv/opencv_zoo/raw/main/models/'
+    f'face_recognition_sface/{OPENCV_SFACE_FILENAME}')
+# Sanity floor: a truncated download must never be treated as a model.
+OPENCV_YUNET_MIN_BYTES = 100_000      # real file ≈ 0.23MB
+OPENCV_SFACE_MIN_BYTES = 30_000_000   # real file ≈ 37MB
+OPENCV_EMBEDDING_DIM = 128
+INSIGHTFACE_EMBEDDING_DIM = 512
+
+
+def get_embedding_dim() -> int:
+    """Active backend's embedding dimension (512 insightface/stub, 128 opencv)."""
+    if FACE_SETTINGS.get('ENGINE_BACKEND') == 'opencv':
+        return OPENCV_EMBEDDING_DIM
+    return INSIGHTFACE_EMBEDDING_DIM
 
 # Thread lock — InsightFace FaceAnalysis is not thread-safe during initialisation
 _insight_lock = threading.Lock()
@@ -81,13 +116,105 @@ class _StubApp:
         return [_StubFace(bbox, vec)]
 
 
+def _download_file(url: str, dest: Path, min_bytes: int, timeout: int = 180):
+    """Download url → dest, verifying a minimum size. Retries once, then raises."""
+    dest.parent.mkdir(parents=True, exist_ok=True)
+    tmp = dest.with_name(dest.name + '.part')
+    last_err = None
+    for attempt in (1, 2):
+        try:
+            req = urllib.request.Request(url, headers={'User-Agent': 'FaceTrack/1.0'})
+            with urllib.request.urlopen(req, timeout=timeout) as resp, open(tmp, 'wb') as fh:
+                shutil.copyfileobj(resp, fh)
+            size = tmp.stat().st_size
+            if size < min_bytes:
+                raise IOError(f'downloaded {size} bytes, expected at least {min_bytes}')
+            os.replace(tmp, dest)
+            logger.info(f'Downloaded {dest.name} ({size / 1e6:.1f}MB)')
+            return dest
+        except Exception as exc:
+            last_err = exc
+            logger.warning(f'Model download attempt {attempt} failed for {url}: {exc}')
+            try:
+                tmp.unlink(missing_ok=True)
+            except OSError:
+                pass
+    raise RuntimeError(f'Could not download model {url}: {last_err}')
+
+
+def _ensure_opencv_models() -> tuple:
+    """Return (yunet_path, sface_path), downloading missing models on first use."""
+    model_dir = Path(
+        FACE_SETTINGS.get('MODEL_DIR') or '~/.facetrack_models').expanduser()
+    yunet = model_dir / OPENCV_YUNET_FILENAME
+    sface = model_dir / OPENCV_SFACE_FILENAME
+    if not yunet.is_file() or yunet.stat().st_size < OPENCV_YUNET_MIN_BYTES:
+        _download_file(
+            FACE_SETTINGS.get('OPENCV_YUNET_URL') or OPENCV_YUNET_URL,
+            yunet, OPENCV_YUNET_MIN_BYTES)
+    if not sface.is_file() or sface.stat().st_size < OPENCV_SFACE_MIN_BYTES:
+        _download_file(
+            FACE_SETTINGS.get('OPENCV_SFACE_URL') or OPENCV_SFACE_URL,
+            sface, OPENCV_SFACE_MIN_BYTES)
+    return yunet, sface
+
+
+class _OpenCVDNNApp:
+    """InsightFace-compatible adapter over OpenCV YuNet + SFace.
+
+    Exposes .get(img) → faces with .bbox (x1, y1, x2, y2) and
+    .normed_embedding (128-D L2-normalised float32), so EmbeddingEngine,
+    tasks and views stay backend-agnostic.
+    """
+
+    def __init__(self, detector, recognizer):
+        self.detector = detector
+        self.recognizer = recognizer
+
+    def get(self, img):
+        if img is None:
+            return []
+        h, w = img.shape[:2]
+        self.detector.setInputSize((w, h))
+        det = self.detector.detect(img)
+        # Python bindings return faces directly; tolerate (retval, faces) too.
+        faces = det[1] if isinstance(det, tuple) else det
+        if faces is None or len(faces) == 0:
+            return []
+        out = []
+        for row in faces:
+            x, y, fw, fh = (float(v) for v in row[:4])
+            aligned = self.recognizer.alignCrop(img, row)
+            feat = self.recognizer.feature(aligned)
+            vec = np.asarray(feat, dtype=np.float32).reshape(-1)
+            norm = float(np.linalg.norm(vec))
+            if norm > 1e-12:
+                vec = vec / norm
+            out.append(_StubFace(
+                np.array([x, y, x + fw, y + fh], dtype=np.float32), vec))
+        return out
+
+
 def _get_insight_app():
-    """Lazy-load the InsightFace FaceAnalysis app (downloads model on first call)."""
+    """Lazy-load the recognition app for the configured backend.
+
+    insightface: FaceAnalysis buffalo pack (downloads ~159–326MB on first call).
+    opencv: YuNet + SFace (~39MB on first call). stub: test double (DEBUG only).
+    """
     global _insight_app
     if _insight_app is not None:
         return _insight_app
     with _insight_lock:
         if _insight_app is not None:   # double-checked locking
+            return _insight_app
+        if FACE_SETTINGS.get('ENGINE_BACKEND') == 'opencv':
+            yunet_path, sface_path = _ensure_opencv_models()
+            detector = cv2.FaceDetectorYN.create(
+                str(yunet_path), '', (320, 320),
+                score_threshold=0.6, nms_threshold=0.3, top_k=5000)
+            recognizer = cv2.FaceRecognizerSF.create(str(sface_path), '')
+            _insight_app = _OpenCVDNNApp(detector, recognizer)
+            logger.info('OpenCV DNN backend initialised (YuNet + SFace, 128-D)')
             return _insight_app
         if FACE_SETTINGS.get('ENGINE_BACKEND') == 'stub':
             if not settings.DEBUG:
@@ -117,7 +244,8 @@ def _get_insight_app():
 
 class EmbeddingEngine:
     """
-    Generates 512-D ArcFace embeddings from images.
+    Generates backend-native L2-normalised embeddings from images
+    (512-D ArcFace via insightface, 128-D via the opencv backend).
     Public API is identical to the old dlib EmbeddingEngine so the rest of
     the system (tasks, views) requires zero changes.
     """
@@ -125,7 +253,7 @@ class EmbeddingEngine:
     @staticmethod
     def generate_embedding_from_image(image_path: str) -> np.ndarray | None:
         """
-        Generate a 512-D L2-normalised embedding from one image file.
+        Generate an L2-normalised embedding from one image file.
         Returns None if no face is detected.
         """
         try:
@@ -160,7 +288,7 @@ class EmbeddingEngine:
     @staticmethod
     def generate_embeddings_from_photos(photo_paths: list[str]) -> np.ndarray | None:
         """
-        Generate a single averaged 512-D embedding from multiple photos.
+        Generate a single averaged embedding from multiple photos.
         Averaging across enrollment photos makes recognition more robust.
         """
         embeddings = []
@@ -180,7 +308,8 @@ class EmbeddingEngine:
     @staticmethod
     def compare_faces(known: np.ndarray, unknown: np.ndarray) -> float:
         """
-        Cosine similarity between two L2-normalised 512-D vectors.
+        Cosine similarity between two L2-normalised vectors (any dimension,
+        as long as both came from the same backend).
         Returns 0.0–1.0 (1.0 = identical).
         """
         try:
@@ -193,7 +322,7 @@ class EmbeddingEngine:
     def detect_faces_in_frame(frame: np.ndarray) -> list:
         """
         Run face detection on a BGR frame.
-        Returns a list of InsightFace Face objects.
+        Returns a list of face objects with .bbox + .normed_embedding.
         """
         try:
             app = _get_insight_app()
@@ -224,7 +353,7 @@ class EmbeddingEngine:
 
 
 # ---------------------------------------------------------------------------
-# EmbeddingCache (unchanged — now caches 512-D vectors instead of 128-D)
+# EmbeddingCache (unchanged — caches backend-native vectors)
 # ---------------------------------------------------------------------------
 
 class EmbeddingCache:

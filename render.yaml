@@ -13,6 +13,9 @@
 #   verify current limits in the Render dashboard and upgrade for real data.
 # - SMTP ports are blocked on free: email goes through the ESP HTTP backend
 #   (Resend/Brevo) — FACETRACK_EMAIL_API_KEY is required before deploy.
+# - 512MB RAM cannot load the InsightFace buffalo packs (OOM-killed): set
+#   FACE_ENGINE_BACKEND=opencv on facetrack-api (YuNet+SFace, ~39MB, trial
+#   backend). Keep the insightface default on hosts with 2GB+ RAM.
 #
 # First-deploy checklist (all Dashboard → service → Environment):
 #   1. facetrack-api: set BIOMETRIC_ENCRYPTION_KEY to a Fernet key:

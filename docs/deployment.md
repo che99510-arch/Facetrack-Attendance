@@ -151,3 +151,12 @@ persistent plan for real school data. Receipts default to HMAC-SHA256
 `FACETRACK_RECEIPT_SIGNING_ALGORITHM` to upgrade. The paid-tier upgrade
 path (Redis, worker, beat, disk) is documented in comments at the bottom
 of `render.yaml`.
+
+**Face engine on 512MB hosts:** the InsightFace buffalo packs (159–326MB
+download, ~2GB RAM at load) cannot initialise on Render free/Starter
+(512MB) — the process is OOM-killed during model load. Set
+`FACE_ENGINE_BACKEND=opencv` on the API service: YuNet + SFace (~39MB,
+tens of MB RAM, LFW 99.60% at cosine ≥ 0.363) train and match fine on the
+free tier. Templates are backend-specific: switching backends later
+requires retraining (roster + photos carry over). Keep `insightface`
+(the default) for production hosts with ≥2GB RAM.
