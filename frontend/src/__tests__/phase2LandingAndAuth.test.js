@@ -12,6 +12,7 @@ import notificationsReducer from '../store/slices/notificationSlice';
 import LandingPage from '../pages/public/landing/LandingPage';
 import LoginPage from '../pages/auth/LoginPage';
 import RegisterPage from '../pages/auth/RegisterPage';
+import axios from 'axios';
 import InvitePage from '../pages/auth/InvitePage';
 import PendingApprovalPage from '../pages/auth/PendingApprovalPage';
 import MfaSetupGate from '../components/common/MfaSetupGate';
@@ -443,5 +444,52 @@ describe('Phase 2 — Header Profile & Security Modal (Change Password)', () => 
     expect(sessionStorage.getItem('refresh_token')).toBe('new-refresh-tok');
     expect(api.defaults.headers.common.Authorization).toBe('Bearer new-access-tok');
     postSpy.mockRestore();
+  });
+});
+
+describe('Phase 2 — Silent token refresh interceptor', () => {
+  test('401 refreshes with the enveloped token pair and retries the request', async () => {
+    sessionStorage.setItem('access_token', 'expired-access');
+    sessionStorage.setItem('refresh_token', 'valid-refresh');
+    localStorage.clear();
+    const axiosPost = jest.spyOn(axios, 'post').mockResolvedValue({
+      data: {
+        status: 'success',
+        data: { access: 'fresh-access', refresh: 'fresh-refresh' },
+        timestamp: '2026-12-26T00:00:00Z',
+      },
+    });
+    let calls = 0;
+    const origAdapter = api.defaults.adapter;
+    api.defaults.adapter = async (config) => {
+      calls += 1;
+      if (calls === 1) {
+        const err = new Error('Request failed with status code 401');
+        err.config = config;
+        err.response = { status: 401, data: { status: 'error' }, config };
+        err.isAxiosError = true;
+        throw err;
+      }
+      return {
+        data: { status: 'success', data: { ok: true } },
+        status: 200, statusText: 'OK', headers: {}, config,
+      };
+    };
+    try {
+      const res = await api.get('/students/');
+      expect(res.status).toBe(200);
+      expect(axiosPost).toHaveBeenCalledWith(
+        expect.stringContaining('/auth/refresh/'), { refresh: 'valid-refresh' });
+      // Regression: the interceptor once read data.access (top level), which is
+      // undefined under the envelope — killing every session at ~60 minutes.
+      expect(sessionStorage.getItem('access_token')).toBe('fresh-access');
+      expect(sessionStorage.getItem('refresh_token')).toBe('fresh-refresh');
+      expect(api.defaults.headers.common.Authorization).toBe('Bearer fresh-access');
+    } finally {
+      api.defaults.adapter = origAdapter;
+      delete api.defaults.headers.common.Authorization;
+      axiosPost.mockRestore();
+      sessionStorage.clear();
+    }
   });
 });

@@ -124,7 +124,13 @@ api.interceptors.response.use(
 
       try {
         const { data } = await axios.post(resolveApiUrl('/auth/refresh/'), { refresh });
-        const newAccess = data.access;
+        // Refresh responses use the standard envelope: {status, data: {access, refresh}}.
+        // Reading data.access directly yields undefined, which silently kills the
+        // session ~60 minutes after login (and drops the rotated refresh token).
+        const payload = data?.data || data;
+        const newAccess = payload.access;
+        const newRefresh = payload.refresh;
+        if (!newAccess) throw new Error('Token refresh returned no access token');
         const remember = isRememberDeviceEnabled() && !!localStorage.getItem('refresh_token');
         // SIMPLE_JWT has ROTATE_REFRESH_TOKENS + BLACKLIST_AFTER_ROTATION:
         // persist both new tokens in the same storage (localStorage vs sessionStorage)
@@ -133,8 +139,8 @@ api.interceptors.response.use(
         const other = remember ? sessionStorage : localStorage;
         other.removeItem('access_token');
         other.removeItem('refresh_token');
-        if (newAccess) target.setItem('access_token', newAccess);
-        if (data.refresh) target.setItem('refresh_token', data.refresh);
+        target.setItem('access_token', newAccess);
+        if (newRefresh) target.setItem('refresh_token', newRefresh);
         api.defaults.headers.common.Authorization = `Bearer ${newAccess}`;
         processQueue(null, newAccess);
         originalRequest.headers = originalRequest.headers || {};
