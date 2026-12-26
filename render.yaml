@@ -43,7 +43,9 @@ services:
     buildCommand: pip install -r requirements.txt && python manage.py collectstatic --noinput
     # NOTE: preDeployCommand is NOT supported on free tier services, so
     # migrations run at container start instead (a no-op migrate takes seconds).
-    startCommand: python manage.py migrate && daphne -b 0.0.0.0 -p $PORT facetrack.asgi:application
+    # bootstrap_platform_admin is a silent no-op unless the bootstrap env vars
+    # are set AND no super_admin exists yet (free tier has no Shell).
+    startCommand: python manage.py migrate && python manage.py bootstrap_platform_admin && daphne -b 0.0.0.0 -p $PORT facetrack.asgi:application
     healthCheckPath: /api/v1/health/
     autoDeploy: true
     envVars:
@@ -72,6 +74,13 @@ services:
         sync: false
       # Fernet key for embeddings / MFA / SMS secrets (see checklist step 1).
       - key: BIOMETRIC_ENCRYPTION_KEY
+        sync: false
+      # One-time platform admin bootstrap (no Shell on free tier): set once,
+      # deploy, log in, change the password in the UI, then delete these vars.
+      # The command refuses to run if any super_admin already exists.
+      - key: FACETRACK_BOOTSTRAP_ADMIN_EMAIL
+        sync: false
+      - key: FACETRACK_BOOTSTRAP_ADMIN_PASSWORD
         sync: false
       # Session receipts: HMAC-SHA256 keeps secrets single-line and
       # Render-friendly (see checklist step 6 for Ed25519).
