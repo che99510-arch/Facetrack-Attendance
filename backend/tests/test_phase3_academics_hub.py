@@ -668,3 +668,55 @@ class TestStudentListIncludesOrgNames:
         row = r.data['results'][0]
         assert row['department_name'] == 'Computer Science'
         assert row['level_name'] == 'Level 200'
+
+
+# ---------------------------------------------------------------------------
+# 6. Attendance policy create (Step 5 gate)
+# ---------------------------------------------------------------------------
+
+@pytest.mark.django_db
+class TestAttendancePolicyCreate:
+
+    DRAFT = {
+        'name': 'Default Policy',
+        'grace_period_minutes': 10,
+        'late_threshold_minutes': 15,
+        'early_departure_minutes': 10,
+        'absence_gap_seconds': 120,
+        'min_presence_ratio': 0.75,
+        'min_eligibility_percent': 75,
+        'high_confidence_threshold': 0.5,
+        'low_confidence_threshold': 0.35,
+    }
+
+    def test_create_policy_resolves_institution_from_tenancy(self, api, admin_a, inst_a):
+        """Regression: POST without `institution` must 201, not 400.
+
+        The panel sends the bare draft; perform_create resolves the
+        institution from tenancy. Requiring the field in the serializer
+        400d every legitimate save.
+        """
+        from apps.attendance.models import AttendancePolicy
+        api.force_authenticate(user=admin_a)
+        r = api.post('/api/v1/attendance/policies/', self.DRAFT, format='json')
+        assert r.status_code == 201, r.content[:500]
+        saved = r.json()['data']
+        assert saved['institution'] == str(inst_a.id)
+        assert saved['is_active'] is True
+        assert AttendancePolicy.objects.filter(
+            institution=inst_a, is_active=True).count() == 1
+
+    def test_create_policy_ignores_spoofed_institution(self, api, admin_a, inst_a, inst_b):
+        """A client-supplied institution id must not override tenancy."""
+        api.force_authenticate(user=admin_a)
+        payload = {**self.DRAFT, 'institution': str(inst_b.id)}
+        r = api.post('/api/v1/attendance/policies/', payload, format='json')
+        assert r.status_code == 201, r.content[:500]
+        assert r.json()['data']['institution'] == str(inst_a.id)
+
+    def test_second_default_policy_rejected(self, api, admin_a, inst_a):
+        """One default (course-less) policy per institution."""
+        api.force_authenticate(user=admin_a)
+        assert api.post('/api/v1/attendance/policies/', self.DRAFT, format='json').status_code == 201
+        r = api.post('/api/v1/attendance/policies/', self.DRAFT, format='json')
+        assert r.status_code == 400

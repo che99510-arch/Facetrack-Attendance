@@ -88,7 +88,39 @@ class AttendancePolicySerializer(serializers.ModelSerializer):
             'flag_unenrolled_matches',
             'is_active', 'created_at', 'updated_at',
         ]
-        read_only_fields = ['id', 'created_at', 'updated_at']
+        # institution is resolved from tenancy in perform_create (and must not
+        # be client-spoofable); requiring it here 400s every legitimate save.
+        read_only_fields = ['id', 'institution', 'created_at', 'updated_at']
+
+    def validate(self, attrs):
+        """Enforce the per-institution policy uniqueness in API space.
+
+        DRF does not introspect conditional UniqueConstraints, so without
+        this check a duplicate POST slips past validation and 500s on the
+        database IntegrityError instead of 400ing with guidance.
+        """
+        from facetrack.tenancy import require_institution
+        from .models import AttendancePolicy
+        request = self.context.get('request') if self.context else None
+        try:
+            institution = require_institution(request) if request else None
+        except Exception:
+            institution = None
+        if institution is not None:
+            course = attrs.get('course', getattr(self.instance, 'course', None))
+            qs = AttendancePolicy.objects.filter(institution=institution)
+            if course is None:
+                qs = qs.filter(course__isnull=True)
+                message = ('A default policy already exists for this institution. '
+                           'Edit it instead of creating another.')
+            else:
+                qs = qs.filter(course=course)
+                message = 'A policy already exists for this course.'
+            if self.instance is not None:
+                qs = qs.exclude(pk=self.instance.pk)
+            if qs.exists():
+                raise serializers.ValidationError(message)
+        return attrs
 
 
 class OverrideSerializer(serializers.Serializer):
