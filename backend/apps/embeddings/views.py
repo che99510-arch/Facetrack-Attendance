@@ -10,7 +10,7 @@ from django.utils import timezone
 from facetrack.permissions import IsSuperAdmin, IsAdminOrLecturer, HasPermission
 from facetrack.tenancy import get_institution_queryset, scope_to_department
 from .models import FaceEmbedding, EmbeddingTrainingJob, BiometricConsent
-from .tasks import train_student_embeddings, train_all_embeddings
+from .tasks import dispatch_student_training, train_all_embeddings
 
 _CAN_MANAGE_COMPLIANCE = HasPermission.require('can_manage_compliance')
 

@@ -94,7 +94,7 @@ class StudentPhotoUploadView(APIView):
             )
             created_photos.append(photo)
 
-        train_student_embeddings.delay(str(student.id))
+        dispatch_student_training(str(student.id))
 
         return Response(
             StudentPhotoSerializer(created_photos, many=True).data,

@@ -181,3 +181,50 @@ class TestDispatchStudentTraining:
         ) as delay_mock:
             dispatch_student_training('student-123')
         delay_mock.assert_called_once_with('student-123')
+
+
+@pytest.mark.django_db
+class TestTrainingDispatchEndpoints:
+    """Regression: the dispatch refactor must keep both POST endpoints working.
+
+    An import/call mismatch (NameError) in either view only fires at request
+    time, so these tests execute the real endpoints with dispatch mocked.
+    """
+
+    @staticmethod
+    def _jpeg_bytes():
+        from PIL import Image
+        import io
+        buf = io.BytesIO()
+        Image.new('RGB', (16, 16), color='red').save(buf, format='JPEG')
+        return buf.getvalue()
+
+    def test_photo_upload_dispatches_training(self, settings, tmp_path,
+                                              admin_user, student_fixture):
+        from rest_framework.test import APIClient
+        from django.core.files.uploadedfile import SimpleUploadedFile
+        settings.MEDIA_ROOT = tmp_path
+        client = APIClient()
+        client.force_authenticate(user=admin_user)
+        photo = SimpleUploadedFile('face.jpg', self._jpeg_bytes(),
+                                   content_type='image/jpeg')
+        with patch('apps.students.views.dispatch_student_training') as dispatch_mock:
+            r = client.post(
+                f'/api/v1/students/{student_fixture.id}/photos/',
+                {'photos': [photo], 'photo_source': 'manual_upload'},
+                format='multipart')
+        assert r.status_code == 201, r.content[:500]
+        dispatch_mock.assert_called_once_with(str(student_fixture.id))
+
+    def test_manual_train_endpoint_dispatches_training(self, admin_user,
+                                                       student_fixture):
+        from rest_framework.test import APIClient
+        from apps.embeddings.models import BiometricConsent
+        consent = BiometricConsent.objects.create(student=student_fixture)
+        consent.grant(recorded_by=admin_user)
+        client = APIClient()
+        client.force_authenticate(user=admin_user)
+        with patch('apps.embeddings.views.dispatch_student_training') as dispatch_mock:
+            r = client.post(f'/api/v1/embeddings/train/{student_fixture.id}/')
+        assert r.status_code == 202, r.content[:500]
+        dispatch_mock.assert_called_once_with(str(student_fixture.id))
