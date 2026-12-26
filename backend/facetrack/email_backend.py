@@ -12,7 +12,8 @@ backend. Set::
 
 All ESP calls use plain ``urllib`` (stdlib) so no SDK dependency is added.
 Timeouts are bounded (EMAIL_TIMEOUT, default 30 s) and the API key is
-never logged — failures log the provider name and HTTP status only.
+never logged — failures log the provider name, HTTP status, and a
+truncated, key-redacted snippet of the ESP error body.
 """
 import json
 import logging
@@ -23,6 +24,27 @@ from django.conf import settings
 from django.core.mail.backends.base import BaseEmailBackend
 
 logger = logging.getLogger('facetrack')
+
+
+def _safe_error_body(exc, api_key):
+    """Return a log-safe snippet of an ESP HTTP error body.
+
+    Providers explain rejections in the body (e.g. Resend's 403 tells you
+    whether the FROM domain is unverified or the TO address breaks test
+    mode). The snippet is whitespace-collapsed, truncated, and scrubbed of
+    the API key in case the provider echoes config back.
+    """
+    try:
+        raw = exc.read().decode('utf-8', 'replace')
+    except Exception:
+        return ''
+    if api_key and api_key in raw:
+        raw = raw.replace(api_key, '[REDACTED]')
+    raw = ' '.join(raw.split())
+    if len(raw) > 300:
+        raw = raw[:300] + '…'
+    return f' — {raw}' if raw else ''
+
 
 PROVIDERS = {
     'resend': 'https://api.resend.com/emails',
@@ -117,8 +139,8 @@ class ESPEmailBackend(BaseEmailBackend):
             with urllib.request.urlopen(request, timeout=timeout) as response:
                 status = response.status
         except urllib.error.HTTPError as exc:
-            # Log status only — the body may echo back credentials/config.
-            logger.error('ESP email failed (%s): HTTP %s', provider, exc.code)
+            logger.error('ESP email failed (%s): HTTP %s%s', provider,
+                         exc.code, _safe_error_body(exc, api_key))
             raise
         except OSError as exc:
             logger.error('ESP email failed (%s): %s', provider, exc)

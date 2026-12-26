@@ -306,6 +306,33 @@ class TestESPEmailBackend:
         assert sent == 0
         assert 'super-secret-key' not in caplog.text
 
+    def test_http_error_logs_redacted_body(self, monkeypatch):
+        from unittest import mock
+        from facetrack.email_backend import ESPEmailBackend
+
+        def boom(request, timeout=None):
+            raise urllib.error.HTTPError(
+                request.full_url, 403, 'Forbidden', {},
+                io.BytesIO(b'{"message":"Domain not verified",'
+                           b'"key":"super-secret-key"}'))
+
+        monkeypatch.setattr('urllib.request.urlopen', boom)
+        with override_settings(
+                FACETRACK_EMAIL_PROVIDER='resend',
+                FACETRACK_EMAIL_API_KEY='super-secret-key',
+                DEFAULT_FROM_EMAIL='noreply@test.edu'):
+            message = mail.EmailMessage(
+                subject='x', body='y',
+                from_email='noreply@test.edu', to=['a@test.edu'])
+            with mock.patch('facetrack.email_backend.logger') as log:
+                sent = ESPEmailBackend(fail_silently=True).send_messages([message])
+        assert sent == 0
+        logged = ' '.join(str(c) for c in log.error.call_args[0])
+        assert 'HTTP %s' in logged and '403' in logged
+        assert 'Domain not verified' in logged
+        assert 'super-secret-key' not in logged
+        assert '[REDACTED]' in logged
+
 
 # ---------------------------------------------------------------------------
 # #2 — CSV adapter + CSV file API
