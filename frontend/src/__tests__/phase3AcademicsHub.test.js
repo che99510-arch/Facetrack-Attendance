@@ -205,6 +205,56 @@ describe('Phase 3 — Setup Wizard (5 DB-Verified Steps) & Read-Only OrgNode Tre
     getSpy.mockRestore();
     postSpy.mockRestore();
   });
+
+  test('SetupAndOrgPanel manual org setup creates faculty/department/level without SMS', async () => {
+    const getSpy = jest.spyOn(api, 'get').mockImplementation((url) => {
+      if (url === '/academics/setup-status/') {
+        return Promise.resolve({
+          data: { data: { institution_name: 'Highland Tech', verified_count: 0,
+            verified_complete: false, verified_steps: [] } },
+        });
+      }
+      if (url === '/institutions/faculties/') {
+        return Promise.resolve({ data: { data: { results: [{ id: 'f1', name: 'Science', code: 'SCI' }] } } });
+      }
+      return Promise.resolve({ data: { data: { results: [], tree: [] } } });
+    });
+    const postSpy = jest.spyOn(api, 'post').mockImplementation((url) => {
+      if (url === '/academics/setup-status/verify/') {
+        return Promise.resolve({ data: { data: { verified_count: 1, verified_complete: false, verified_steps: [] } } });
+      }
+      return Promise.resolve({ data: { data: { id: 'new-1' } } });
+    });
+
+    render(<SetupAndOrgPanel onNavigateTab={jest.fn()} />);
+    expect(await screen.findByTestId('manual-org-setup')).toBeInTheDocument();
+
+    fireEvent.change(screen.getByTestId('add-faculty-name'), { target: { value: 'Science' } });
+    fireEvent.change(screen.getByTestId('add-faculty-code'), { target: { value: 'SCI' } });
+    fireEvent.click(screen.getByTestId('add-faculty-btn'));
+    await waitFor(() => {
+      expect(postSpy).toHaveBeenCalledWith('/institutions/faculties/', { name: 'Science', code: 'SCI' });
+    });
+
+    fireEvent.change(await screen.findByTestId('add-department-faculty'), { target: { value: 'f1' } });
+    fireEvent.change(screen.getByTestId('add-department-name'), { target: { value: 'Computer Science' } });
+    fireEvent.change(screen.getByTestId('add-department-code'), { target: { value: 'CS' } });
+    fireEvent.click(screen.getByTestId('add-department-btn'));
+    await waitFor(() => {
+      expect(postSpy).toHaveBeenCalledWith('/institutions/departments/',
+        { name: 'Computer Science', code: 'CS', faculty: 'f1' });
+    });
+
+    fireEvent.change(screen.getByTestId('add-level-name'), { target: { value: 'Level 200' } });
+    fireEvent.change(screen.getByTestId('add-level-code'), { target: { value: 'L200' } });
+    fireEvent.click(screen.getByTestId('add-level-btn'));
+    await waitFor(() => {
+      expect(postSpy).toHaveBeenCalledWith('/institutions/levels/', { name: 'Level 200', code: 'L200' });
+    });
+
+    getSpy.mockRestore();
+    postSpy.mockRestore();
+  });
 });
 
 describe('Phase 3 — SMS Connectors, Canonical Mapping Drawer, Dry-Run Diff & Hold Guard', () => {

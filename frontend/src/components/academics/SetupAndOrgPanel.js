@@ -20,6 +20,12 @@ export default function SetupAndOrgPanel({ onNavigateTab, onOrgFilterSelect, ref
   const [nodeTypeFilter, setNodeTypeFilter] = useState('');
   const [search, setSearch] = useState('');
   const [error, setError] = useState(null);
+  // Manual org setup (no SMS connector required).
+  const [faculties, setFaculties] = useState([]);
+  const [facultyForm, setFacultyForm] = useState({ name: '', code: '' });
+  const [deptForm, setDeptForm] = useState({ name: '', code: '', faculty: '' });
+  const [levelForm, setLevelForm] = useState({ name: '', code: '' });
+  const [savingOrg, setSavingOrg] = useState(null);
 
   const loadAll = useCallback(() => {
     setLoading(true);
@@ -29,10 +35,12 @@ export default function SetupAndOrgPanel({ onNavigateTab, onOrgFilterSelect, ref
       api.get('/institutions/org-nodes/', {
         params: { tree: 1, ...(nodeTypeFilter ? { node_type: nodeTypeFilter } : {}), ...(search ? { search } : {}) },
       }),
+      api.get('/institutions/faculties/').catch(() => ({ data: { data: { results: [] } } })),
     ])
-      .then(([setupRes, orgRes]) => {
+      .then(([setupRes, orgRes, facRes]) => {
         setSetup(setupRes.data?.data || setupRes.data || null);
         setOrgData(orgRes.data?.data || orgRes.data || { results: [], tree: [], count: 0 });
+        setFaculties(facRes.data?.data?.results || facRes.data?.results || []);
       })
       .catch((err) => setError(extractApiErrorSync(err, 'Failed to load setup status and org hierarchy')))
       .finally(() => setLoading(false));
@@ -55,6 +63,40 @@ export default function SetupAndOrgPanel({ onNavigateTab, onOrgFilterSelect, ref
       toast.error(extractApiErrorSync(err, 'Could not verify setup status'));
     } finally {
       setVerifying(false);
+    }
+  };
+
+  const handleCreateOrgNode = async (kind) => {
+    const forms = {
+      faculty: { state: facultyForm, url: '/institutions/faculties/', label: 'Faculty',
+        build: (f) => ({ name: f.name.trim(), code: f.code.trim() }),
+        valid: (f) => f.name.trim() && f.code.trim(),
+        reset: () => setFacultyForm({ name: '', code: '' }) },
+      department: { state: deptForm, url: '/institutions/departments/', label: 'Department',
+        build: (f) => ({ name: f.name.trim(), code: f.code.trim(), faculty: f.faculty }),
+        valid: (f) => f.name.trim() && f.code.trim() && f.faculty,
+        reset: () => setDeptForm({ name: '', code: '', faculty: '' }) },
+      level: { state: levelForm, url: '/institutions/levels/', label: 'Level',
+        build: (f) => ({ name: f.name.trim(), code: f.code.trim() }),
+        valid: (f) => f.name.trim() && f.code.trim(),
+        reset: () => setLevelForm({ name: '', code: '' }) },
+    };
+    const form = forms[kind];
+    if (!form.valid(form.state)) {
+      toast.error(`Enter a name${kind === 'department' ? ', code, and faculty' : ' and code'}.`);
+      return;
+    }
+    setSavingOrg(kind);
+    try {
+      await api.post(form.url, form.build(form.state));
+      toast.success(`${form.label} created.`);
+      form.reset();
+      await loadAll();
+      handleVerifyDb();
+    } catch (err) {
+      toast.error(extractApiErrorSync(err, `Could not create ${form.label.toLowerCase()}`));
+    } finally {
+      setSavingOrg(null);
     }
   };
 
@@ -152,6 +194,118 @@ export default function SetupAndOrgPanel({ onNavigateTab, onOrgFilterSelect, ref
               )}
             </div>
           ))}
+        </div>
+      </div>
+
+      {/* Manual org setup — no SMS connector required */}
+      <div className="card space-y-4" data-testid="manual-org-setup">
+        <div>
+          <h3 className="text-base font-semibold text-white">Define Organization Manually</h3>
+          <p className="text-xs text-slate-400 mt-1">
+            No school system to sync? Create your faculties, departments, and levels directly.
+            Steps verify against the database as you go.
+          </p>
+        </div>
+        <div className="grid gap-4 md:grid-cols-3">
+          <div className="rounded-lg border border-slate-800 bg-slate-950/60 p-3.5 space-y-2.5">
+            <p className="text-sm font-medium text-white">Add Faculty</p>
+            <input
+              aria-label="Faculty name"
+              placeholder="e.g. Science"
+              value={facultyForm.name}
+              onChange={(e) => setFacultyForm({ ...facultyForm, name: e.target.value })}
+              className="input text-sm w-full"
+              data-testid="add-faculty-name"
+            />
+            <input
+              aria-label="Faculty code"
+              placeholder="Code, e.g. SCI"
+              value={facultyForm.code}
+              onChange={(e) => setFacultyForm({ ...facultyForm, code: e.target.value })}
+              className="input text-sm w-full"
+              data-testid="add-faculty-code"
+            />
+            <button
+              type="button"
+              onClick={() => handleCreateOrgNode('faculty')}
+              disabled={savingOrg === 'faculty'}
+              className="btn-primary text-sm w-full"
+              data-testid="add-faculty-btn"
+            >
+              {savingOrg === 'faculty' ? 'Saving...' : 'Add Faculty'}
+            </button>
+          </div>
+          <div className="rounded-lg border border-slate-800 bg-slate-950/60 p-3.5 space-y-2.5">
+            <p className="text-sm font-medium text-white">Add Department</p>
+            <select
+              aria-label="Department faculty"
+              value={deptForm.faculty}
+              onChange={(e) => setDeptForm({ ...deptForm, faculty: e.target.value })}
+              className="input text-sm w-full"
+              data-testid="add-department-faculty"
+            >
+              <option value="">Select faculty…</option>
+              {faculties.map((f) => (
+                <option key={f.id} value={f.id}>{f.name}{f.code ? ` (${f.code})` : ''}</option>
+              ))}
+            </select>
+            <input
+              aria-label="Department name"
+              placeholder="e.g. Computer Science"
+              value={deptForm.name}
+              onChange={(e) => setDeptForm({ ...deptForm, name: e.target.value })}
+              className="input text-sm w-full"
+              data-testid="add-department-name"
+            />
+            <input
+              aria-label="Department code"
+              placeholder="Code, e.g. CS"
+              value={deptForm.code}
+              onChange={(e) => setDeptForm({ ...deptForm, code: e.target.value })}
+              className="input text-sm w-full"
+              data-testid="add-department-code"
+            />
+            <button
+              type="button"
+              onClick={() => handleCreateOrgNode('department')}
+              disabled={savingOrg === 'department' || faculties.length === 0}
+              className="btn-primary text-sm w-full"
+              data-testid="add-department-btn"
+            >
+              {savingOrg === 'department' ? 'Saving...' : 'Add Department'}
+            </button>
+            {faculties.length === 0 && (
+              <p className="text-xs text-slate-500">Create a faculty first.</p>
+            )}
+          </div>
+          <div className="rounded-lg border border-slate-800 bg-slate-950/60 p-3.5 space-y-2.5">
+            <p className="text-sm font-medium text-white">Add Level</p>
+            <input
+              aria-label="Level name"
+              placeholder="e.g. Level 200"
+              value={levelForm.name}
+              onChange={(e) => setLevelForm({ ...levelForm, name: e.target.value })}
+              className="input text-sm w-full"
+              data-testid="add-level-name"
+            />
+            <input
+              aria-label="Level code"
+              placeholder="Code, e.g. L200"
+              value={levelForm.code}
+              onChange={(e) => setLevelForm({ ...levelForm, code: e.target.value })}
+              className="input text-sm w-full"
+              data-testid="add-level-code"
+            />
+            <button
+              type="button"
+              onClick={() => handleCreateOrgNode('level')}
+              disabled={savingOrg === 'level'}
+              className="btn-primary text-sm w-full"
+              data-testid="add-level-btn"
+            >
+              {savingOrg === 'level' ? 'Saving...' : 'Add Level'}
+            </button>
+          </div>
         </div>
       </div>
 
