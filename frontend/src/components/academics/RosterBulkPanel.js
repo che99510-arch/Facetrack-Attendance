@@ -42,6 +42,11 @@ export default function RosterBulkPanel({ orgFilter = {}, onDataChanged, initial
   const [studentForm, setStudentForm] = useState({
     student_id: '', first_name: '', last_name: '', email: '', phone: '', department: '', level: '',
   });
+  const [editTarget, setEditTarget] = useState(null);
+  const [editForm, setEditForm] = useState({
+    student_id: '', first_name: '', last_name: '', email: '', phone: '', department: '', level: '',
+  });
+  const [savingEdit, setSavingEdit] = useState(false);
 
   // Erase modal
   const [eraseTarget, setEraseTarget] = useState(null);
@@ -272,6 +277,52 @@ export default function RosterBulkPanel({ orgFilter = {}, onDataChanged, initial
       toast.error(await extractApiErrorSync(err, 'Could not create student'));
     } finally {
       setSavingStudent(false);
+    }
+  };
+
+  const openEditStudent = async (s) => {
+    // The list serializer omits names/phone, so load the full record first.
+    try {
+      const r = await api.get(`/students/${s.id}/`);
+      const d = r.data?.data || s;
+      setEditTarget(d.id ? d : s);
+      setEditForm({
+        student_id: d.student_id || '',
+        first_name: d.first_name || '',
+        last_name: d.last_name || '',
+        email: d.email || '',
+        phone: d.phone || '',
+        department: d.department || '',
+        level: d.level || '',
+      });
+    } catch (err) {
+      toast.error(await extractApiErrorSync(err, 'Could not load student'));
+    }
+  };
+
+  const handleUpdateStudent = async (e) => {
+    e.preventDefault();
+    if (!editTarget) return;
+    setSavingEdit(true);
+    try {
+      const payload = {
+        student_id: editForm.student_id.trim(),
+        first_name: editForm.first_name.trim(),
+        last_name: editForm.last_name.trim(),
+        email: editForm.email.trim(),
+        phone: editForm.phone.trim(),
+      };
+      if (editForm.department) payload.department = editForm.department;
+      if (editForm.level) payload.level = editForm.level;
+      await api.patch(`/students/${editTarget.id}/`, payload);
+      toast.success(`Student ${payload.student_id} updated`);
+      setEditTarget(null);
+      fetchStudents(search, page);
+      onDataChanged?.();
+    } catch (err) {
+      toast.error(await extractApiErrorSync(err, 'Could not update student'));
+    } finally {
+      setSavingEdit(false);
     }
   };
 
@@ -534,25 +585,91 @@ export default function RosterBulkPanel({ orgFilter = {}, onDataChanged, initial
             </form>
           )}
 
+          {editTarget && canManage && (
+            <form onSubmit={handleUpdateStudent} className="card space-y-4" data-testid="edit-student-form">
+              <h3 className="font-semibold text-white">
+                Edit student — {editTarget.full_name || editTarget.student_id}
+              </h3>
+              <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-3">
+                {[
+                  { key: 'student_id', label: 'Student ID / Matric', required: true },
+                  { key: 'first_name', label: 'First name', required: true },
+                  { key: 'last_name', label: 'Last name', required: true },
+                  { key: 'email', label: 'Email', type: 'email' },
+                  { key: 'phone', label: 'Phone', type: 'tel' },
+                ].map(({ key, label, required, type }) => (
+                  <div key={key}>
+                    <label className="block text-xs text-slate-400 mb-1" htmlFor={`edit-${key}`}>{label}</label>
+                    <input
+                      id={`edit-${key}`}
+                      type={type || 'text'}
+                      required={!!required}
+                      value={editForm[key]}
+                      onChange={(e) => setEditForm((prev) => ({ ...prev, [key]: e.target.value }))}
+                      className="input text-sm"
+                    />
+                  </div>
+                ))}
+                <div>
+                  <label className="block text-xs text-slate-400 mb-1" htmlFor="edit-dept">Department</label>
+                  <select
+                    id="edit-dept"
+                    className="input text-sm"
+                    value={editForm.department}
+                    onChange={(e) => setEditForm((prev) => ({ ...prev, department: e.target.value }))}
+                  >
+                    <option value="">— None —</option>
+                    {departments.map((d) => <option key={d.id} value={d.id}>{d.name}</option>)}
+                  </select>
+                </div>
+                <div>
+                  <label className="block text-xs text-slate-400 mb-1" htmlFor="edit-level">Level</label>
+                  <select
+                    id="edit-level"
+                    className="input text-sm"
+                    value={editForm.level}
+                    onChange={(e) => setEditForm((prev) => ({ ...prev, level: e.target.value }))}
+                  >
+                    <option value="">— None —</option>
+                    {levels.map((l) => <option key={l.id} value={l.id}>{l.name}</option>)}
+                  </select>
+                </div>
+              </div>
+              <div className="flex gap-3">
+                <button type="submit" disabled={savingEdit} className="btn-primary text-sm">
+                  {savingEdit ? 'Saving...' : 'Save changes'}
+                </button>
+                <button type="button" onClick={() => setEditTarget(null)} className="btn-secondary text-sm">Cancel</button>
+              </div>
+            </form>
+          )}
+
           <div className="card p-0 overflow-hidden">
             <div className="overflow-x-auto">
               <table className="w-full text-sm">
                 <thead>
                   <tr className="border-b border-slate-800">
-                    {['Student ID', 'Name', 'Department', 'Year', 'Embedding', 'Actions'].map((h) => (
+                    {['Student ID', 'Name', 'Email', 'Department', 'Year', 'Embedding', 'Actions'].map((h) => (
                       <th key={h} className="text-left px-4 py-3 text-slate-400 font-medium">{h}</th>
                     ))}
                   </tr>
                 </thead>
                 <tbody>
                   {loadingStudents ? (
-                    <tr><td colSpan={6} className="py-12"><LoadingSpinner /></td></tr>
+                    <tr><td colSpan={7} className="py-12"><LoadingSpinner /></td></tr>
                   ) : students.length === 0 ? (
-                    <tr><td colSpan={6} className="text-center py-10 text-slate-500">No students found</td></tr>
+                    <tr><td colSpan={7} className="text-center py-10 text-slate-500">No students found</td></tr>
                   ) : students.map((s) => (
                     <tr key={s.id} className="border-b border-slate-800/50 hover:bg-slate-800/30">
                       <td className="px-4 py-3 font-mono text-slate-300">{s.student_id}</td>
                       <td className="px-4 py-3 text-white font-medium">{s.full_name}</td>
+                      <td className="px-4 py-3 text-slate-400">
+                        {s.email || (
+                          <span className="text-amber-400/80" title="Add an email (Edit) to enable student login">
+                            — no email —
+                          </span>
+                        )}
+                      </td>
                       <td className="px-4 py-3 text-slate-400">{s.department_name || s.department || '—'}</td>
                       <td className="px-4 py-3 text-slate-400">{s.level_name || s.level || '—'}</td>
                       <td className="px-4 py-3">
@@ -578,6 +695,16 @@ export default function RosterBulkPanel({ orgFilter = {}, onDataChanged, initial
                               className="text-xs text-primary-400 hover:text-primary-300 disabled:opacity-50"
                             >
                               {training[s.id] ? 'Queuing...' : 'Retrain'}
+                            </button>
+                          )}
+                          {canManage && (
+                            <button
+                              type="button"
+                              onClick={() => openEditStudent(s)}
+                              className="text-xs text-primary-400 hover:text-primary-300 font-semibold"
+                              data-testid={`edit-student-${s.id}`}
+                            >
+                              Edit
                             </button>
                           )}
                           {canManage && (

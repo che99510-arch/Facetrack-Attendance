@@ -725,4 +725,58 @@ describe('Phase 3 — Flat SectionSlot (Cross-Listed / Shared) & Live Sample-Ses
     getSpy.mockRestore();
     postSpy.mockRestore();
   });
+
+  test('RosterBulkPanel flags a missing email and edits the student via PATCH', async () => {
+    const getSpy = jest.spyOn(api, 'get').mockImplementation((url) => {
+      if (url === '/students/') {
+        return Promise.resolve({
+          data: { data: { results: [
+            { id: 's-1', student_id: 'HT001', full_name: 'Amina Njoya',
+              email: '', embedding_trained: true },
+          ], total_pages: 1 } },
+        });
+      }
+      if (url === '/students/s-1/') {
+        return Promise.resolve({
+          data: { data: { id: 's-1', student_id: 'HT001', first_name: 'Amina',
+            last_name: 'Njoya', full_name: 'Amina Njoya', email: '', phone: '',
+            department: '', level: '' } },
+        });
+      }
+      return Promise.resolve({ data: { data: { results: [] } } });
+    });
+    const patchSpy = jest.spyOn(api, 'patch').mockResolvedValue({
+      data: { data: { id: 's-1' } },
+    });
+
+    const store = makeStore();
+    render(
+      <Provider store={store}>
+        <MemoryRouter>
+          <RosterBulkPanel />
+        </MemoryRouter>
+      </Provider>
+    );
+
+    expect(await screen.findByText('Amina Njoya')).toBeInTheDocument();
+    // Missing email is visible in the new Email column.
+    expect(screen.getByText('— no email —')).toBeInTheDocument();
+
+    fireEvent.click(screen.getByTestId('edit-student-s-1'));
+    expect(await screen.findByTestId('edit-student-form')).toBeInTheDocument();
+
+    fireEvent.change(screen.getByLabelText('Email'), {
+      target: { value: 'amina@highland.edu' },
+    });
+    fireEvent.click(screen.getByText('Save changes'));
+    await waitFor(() => {
+      expect(patchSpy).toHaveBeenCalledWith(
+        '/students/s-1/',
+        expect.objectContaining({ email: 'amina@highland.edu' }),
+      );
+    });
+
+    getSpy.mockRestore();
+    patchSpy.mockRestore();
+  });
 });
