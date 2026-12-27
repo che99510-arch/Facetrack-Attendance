@@ -463,4 +463,64 @@ describe('Phase 5 — CameraDiagnosticsPanel & /devices workspace mounting', () 
     expect(screen.queryByRole('button', { name: /override/i })).not.toBeInTheDocument();
     expect(screen.queryByRole('button', { name: /grade/i })).not.toBeInTheDocument();
   });
+
+  test('integrations tab mounts without ReferenceError and opens the blank form', async () => {
+    // Regression: EMPTY_CONNECTION was referenced but never defined,
+    // crashing the whole Devices workspace in production.
+    api.get.mockImplementation((url) => {
+      if (url === '/integration/connections/') {
+        return Promise.resolve({ data: { data: { results: [] } } });
+      }
+      return Promise.resolve({ data: { data: { results: [] } } });
+    });
+
+    render(
+      <Provider store={makeStore(techUser)}>
+        <MemoryRouter initialEntries={['/devices/integrations']}>
+          <Routes>
+            <Route path="/devices/:tab" element={<DevicesWorkspace />} />
+          </Routes>
+        </MemoryRouter>
+      </Provider>
+    );
+
+    expect(await screen.findByText('Manage connections to your School Management System.')).toBeInTheDocument();
+    fireEvent.click(screen.getByRole('button', { name: /new connection/i }));
+    // Blank form uses the restored EMPTY_CONNECTION defaults.
+    expect(await screen.findByText('New SMS connection')).toBeInTheDocument();
+    expect(screen.getByLabelText('Name')).toHaveValue('');
+    expect(screen.getByLabelText('Adapter')).toHaveValue('simulated');
+  });
+
+  test('integrations tab renders connection rows (Diagnostics icon defined)', async () => {
+    // Second crash of the same class: WrenchScrewdriverIcon was used in
+    // the row actions but never imported — only visible with ≥1 row.
+    api.get.mockImplementation((url) => {
+      if (url === '/integration/connections/') {
+        return Promise.resolve({
+          data: { data: { results: [{
+            id: 'conn-1', name: 'Primary SIS', adapter_type: 'rest',
+            base_url: 'https://sis.example.test', timeout_seconds: 30,
+            is_active: true, connection_status: 'active', field_mapping: {},
+          }] } },
+        });
+      }
+      return Promise.resolve({ data: { data: { results: [] } } });
+    });
+
+    render(
+      <Provider store={makeStore(techUser)}>
+        <MemoryRouter initialEntries={['/devices/integrations']}>
+          <Routes>
+            <Route path="/devices/:tab" element={<DevicesWorkspace />} />
+          </Routes>
+        </MemoryRouter>
+      </Provider>
+    );
+
+    expect(await screen.findByText('Primary SIS')).toBeInTheDocument();
+    // Workspace tab + the per-row Diagnostics action (the row is what
+    // crashed when the icon import was missing).
+    expect(screen.getAllByRole('button', { name: /diagnostics/i })).toHaveLength(2);
+  });
 });

@@ -4,12 +4,12 @@ import { useSelector } from 'react-redux';
 import toast from 'react-hot-toast';
 import {
   KeyIcon, ArrowPathIcon, LinkIcon, CheckCircleIcon, XCircleIcon,
-  PlusIcon, XMarkIcon, ExclamationTriangleIcon,
+  PlusIcon, XMarkIcon, ExclamationTriangleIcon, WrenchScrewdriverIcon,
 } from '@heroicons/react/24/outline';
 import api from '../../services/api';
 import LoadingSpinner from '../../components/common/LoadingSpinner';
 import {
-  WorkspaceHeader, WorkspaceTabs, WorkspaceSection, WorkspaceError,
+  WorkspaceHeader, WorkspaceTabs, WorkspaceSection, WorkspaceError, WorkspaceEmpty,
 } from '../../components/common/WorkspaceHeader';
 import { hasPermission } from '../../utils/roleRoutes';
 import CameraFleetPanel, { errorDetail, flattenErrors } from '../../components/devices/CameraFleetPanel';
@@ -92,6 +92,11 @@ const ADAPTER_TYPES = [
 ];
 
 const ADAPTER_LABELS = Object.fromEntries(ADAPTER_TYPES.map(a => [a.value, a.label]));
+
+const EMPTY_CONNECTION = {
+  name: '', adapter_type: 'simulated', base_url: '', timeout_seconds: 30,
+  is_active: true, field_mapping: {},
+};
 
 const MAPPING_FIELDS = [
   { key: 'student_id', label: 'Student number' },
