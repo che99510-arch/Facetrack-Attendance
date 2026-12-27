@@ -19,6 +19,43 @@ export function useReducedMotion() {
   return reduced;
 }
 
+/**
+ * Scroll-reveal wrapper: fades/slides children in the first time they
+ * enter the viewport. Visible immediately under reduced-motion or when
+ * IntersectionObserver is unavailable (e.g. jsdom tests).
+ */
+export function Reveal({ children, className = '', delay = 0, as: Tag = 'div', ...rest }) {
+  const ref = useRef(null);
+  const reduced = useReducedMotion();
+  const [visible, setVisible] = useState(false);
+
+  useEffect(() => {
+    if (reduced) { setVisible(true); return undefined; }
+    if (typeof IntersectionObserver === 'undefined') { setVisible(true); return undefined; }
+    const el = ref.current;
+    if (!el) return undefined;
+    const io = new IntersectionObserver(
+      (entries) => {
+        if (entries.some((e) => e.isIntersecting)) {
+          setVisible(true);
+          io.disconnect();
+        }
+      },
+      { threshold: 0.12 },
+    );
+    io.observe(el);
+    return () => io.disconnect();
+  }, [reduced]);
+
+  return (
+    <Tag ref={ref} {...rest}
+      className={`cf-reveal${visible ? ' is-visible' : ''} ${className}`}
+      style={delay ? { transitionDelay: `${delay}ms` } : undefined}>
+      {children}
+    </Tag>
+  );
+}
+
 export function ParticleField({
   colors = ['#38bdf8', '#818cf8', '#e879f9'],
   count = 70,

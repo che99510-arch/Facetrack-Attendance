@@ -131,6 +131,14 @@
   0%, 100% { transform: scaleY(1); }
   50% { transform: scaleY(0.88); }
 }
+@keyframes cf-rise-in {
+  0% { opacity: 0; transform: translateY(26px); filter: blur(6px); }
+  100% { opacity: 1; transform: translateY(0); filter: blur(0); }
+}
+@keyframes cf-spin-slower {
+  0% { transform: translate(-50%, -50%) rotate(0deg); }
+  100% { transform: translate(-50%, -50%) rotate(360deg); }
+}
 
 .cf-drift-a { animation: cf-drift-a 19s ease-in-out infinite; }
 .cf-drift-b { animation: cf-drift-b 23s ease-in-out infinite; }
@@ -141,6 +149,21 @@
 .cf-flash { animation: cf-flash-in 0.6s ease-out both; }
 .cf-bar { transform-origin: bottom; animation: cf-bar-pulse 2.6s ease-in-out infinite; }
 .cf-text-glow { filter: drop-shadow(0 0 26px rgba(232, 121, 249, 0.35)); }
+/* Kinetic headline: words rise in with a stagger (delay via inline style). */
+.cf-rise { display: inline-block; opacity: 0; animation: cf-rise-in 0.7s cubic-bezier(0.22, 1, 0.36, 1) forwards; }
+/* Slow-rotating conic aurora beam for the hero backdrop. */
+.cf-beam {
+  background: conic-gradient(from 0deg at 50% 50%,
+    transparent 0deg, rgba(56, 189, 248, 0.16) 40deg, transparent 90deg,
+    rgba(167, 139, 250, 0.14) 150deg, transparent 210deg,
+    rgba(232, 121, 249, 0.12) 260deg, transparent 320deg,
+    rgba(56, 189, 248, 0.16) 360deg);
+  animation: cf-spin-slower 48s linear infinite;
+  will-change: transform;
+}
+/* Scroll-reveal sections (toggled by the Reveal helper in landingKit). */
+.cf-reveal { opacity: 0; transform: translateY(28px); transition: opacity 0.7s ease, transform 0.7s cubic-bezier(0.22, 1, 0.36, 1); }
+.cf-reveal.is-visible { opacity: 1; transform: none; }
 
 .cf-grid-floor {
   background-image:
@@ -158,7 +181,9 @@
 
 @media (prefers-reduced-motion: reduce) {
   .cf-drift-a, .cf-drift-b, .cf-float, .cf-float-late,
-  .cf-marquee, .cf-scan-y, .cf-flash, .cf-bar, .cf-grid-floor {
+  .cf-marquee, .cf-scan-y, .cf-flash, .cf-bar, .cf-grid-floor,
+  .cf-rise, .cf-beam {
     animation: none;
   }
+  .cf-rise, .cf-reveal { opacity: 1; transform: none; }
 }

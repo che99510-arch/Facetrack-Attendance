@@ -18,7 +18,7 @@ export default function AdminUsers() {
       <h1 className="text-2xl font-bold text-white">Users</h1>
       <InvitationPanel />
       {loading ? <LoadingSpinner className="h-48" /> : (
-        <div className="card p-0 overflow-hidden">
+        <div className="card p-0 overflow-x-auto">
           <table className="w-full text-sm">
             <thead>
               <tr className="border-b border-slate-800">

@@ -576,6 +576,7 @@ export default function ComplianceReportsPanel() {
                     </BarChart>
                   </ResponsiveContainer>
                 </div>
+                <div className="overflow-x-auto">
                 <table className="w-full text-sm">
                   <thead>
                     <tr className="text-slate-400 text-left border-b border-slate-800">
@@ -603,6 +604,7 @@ export default function ComplianceReportsPanel() {
                     ))}
                   </tbody>
                 </table>
+                </div>
               </>
             )}
           </aside>

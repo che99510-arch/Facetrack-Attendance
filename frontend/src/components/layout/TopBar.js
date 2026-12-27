@@ -228,7 +228,7 @@ export default function TopBar() {
 
   return (
     <header className="h-16 bg-slate-900 border-b border-slate-800 flex items-center
-                       justify-between px-6 flex-shrink-0">
+                       justify-between px-4 md:px-6 flex-shrink-0">
       <div>
         <h2 className="text-sm font-medium text-slate-400">
           {ROLE_LABELS[user?.role] || user?.role?.replace(/_/g, ' ')} Portal

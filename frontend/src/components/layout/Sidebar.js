@@ -5,54 +5,12 @@ import { toggleSidebar } from '../../store/slices/uiSlice';
 import { logout } from '../../store/slices/authSlice';
 import { LogoMark } from '../common/Logo';
 import {
-  getNavForUser, ROLE_LABELS, WORKSPACE_TAB_GUARDS,
+  getNavForUser, ROLE_LABELS,
 } from '../../utils/roleRoutes';
+import { NAV_ICONS, matchesTabChild } from './navShared';
 import {
-  HomeIcon, UserGroupIcon, AcademicCapIcon, CalendarIcon,
-  VideoCameraIcon, ClipboardDocumentListIcon, ShieldCheckIcon,
-  ArrowRightOnRectangleIcon, ChevronLeftIcon, ChevronRightIcon,
-  CpuChipIcon, ExclamationTriangleIcon, ArrowPathIcon,
-  DocumentMagnifyingGlassIcon, ServerIcon, CheckCircleIcon,
-  BuildingOfficeIcon, Cog6ToothIcon, ChartBarIcon, LinkIcon,
+  HomeIcon, ArrowRightOnRectangleIcon, ChevronLeftIcon, ChevronRightIcon,
 } from '@heroicons/react/24/outline';
-
-// Icon name (from the route registry) → component.
-const ICONS = {
-  home: HomeIcon,
-  users: UserGroupIcon,
-  academic: AcademicCapIcon,
-  calendar: CalendarIcon,
-  camera: VideoCameraIcon,
-  clipboard: ClipboardDocumentListIcon,
-  shield: ShieldCheckIcon,
-  cpu: CpuChipIcon,
-  warning: ExclamationTriangleIcon,
-  sync: ArrowPathIcon,
-  doc: DocumentMagnifyingGlassIcon,
-  server: ServerIcon,
-  check: CheckCircleIcon,
-  building: BuildingOfficeIcon,
-  cog: Cog6ToothIcon,
-  chart: ChartBarIcon,
-  link: LinkIcon,
-};
-
-// A workspace entry is "active" for its own path and for any of its
-// tab deep-links (/app/sessions/verification etc.).
-const TAB_PATHS = Object.keys(WORKSPACE_TAB_GUARDS);
-
-function matchesTabChild(pathname, to) {
-  if (to === '/academics' && (pathname === '/academics' || pathname.startsWith('/academics/') || pathname.startsWith('/app/academic'))) {
-    return true;
-  }
-  if (to === '/app/devices' && (pathname === '/devices' || pathname.startsWith('/devices/'))) {
-    return true;
-  }
-  if (to === '/app/compliance' && (pathname === '/compliance' || pathname.startsWith('/compliance/'))) {
-    return true;
-  }
-  return TAB_PATHS.some(base => base === to && pathname.startsWith(`${base}/`));
-}
 
 export default function Sidebar() {
   const { sidebarOpen } = useSelector(s => s.ui);
@@ -75,8 +33,8 @@ export default function Sidebar() {
     || user?.role?.split('_').map(w => w.charAt(0).toUpperCase() + w.slice(1)).join(' ');
 
   return (
-    <aside className={`fixed left-0 top-0 h-full bg-slate-900 border-r border-slate-800
-      flex flex-col transition-all duration-300 z-40 ${sidebarOpen ? 'w-64' : 'w-16'}`}>
+    <aside data-testid="desktop-sidebar" className={`fixed left-0 top-0 h-full bg-slate-900 border-r border-slate-800
+      hidden md:flex flex-col transition-all duration-300 z-40 ${sidebarOpen ? 'w-64' : 'w-16'}`}>
 
       {/* Logo */}
       <div className="flex items-center h-16 px-4 border-b border-slate-800">
@@ -98,7 +56,7 @@ export default function Sidebar() {
       {/* Navigation */}
       <nav className="flex-1 overflow-y-auto py-4 px-2 space-y-1">
         {navItems.map(({ to, label, icon, end }) => {
-          const Icon = ICONS[icon] || HomeIcon;
+          const Icon = NAV_ICONS[icon] || HomeIcon;
           return (
             <NavLink
               key={to}

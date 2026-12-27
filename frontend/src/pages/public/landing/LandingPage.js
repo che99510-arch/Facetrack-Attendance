@@ -5,9 +5,10 @@ import {
   ChartBarIcon, DevicePhoneMobileIcon, CheckCircleIcon,
   ArrowRightIcon, FaceSmileIcon, BuildingLibraryIcon,
   VideoCameraIcon, SignalIcon, ClipboardDocumentCheckIcon,
+  Bars3Icon, XMarkIcon,
 } from '@heroicons/react/24/outline';
 import Logo from '../../../components/common/Logo';
-import { ParticleField, useReducedMotion } from './landingKit';
+import { ParticleField, Reveal, useReducedMotion } from './landingKit';
 
 /**
  * FaceTrack welcome page — "Aurora" look & feel.
@@ -154,7 +155,43 @@ const STEPS = [
   { n: '03', title: 'Start the session', text: 'Press start — or let the timetable auto-open it. Attendance finalizes itself with a signed receipt.' },
 ];
 
+const MOBILE_LINKS = [
+  ['#features', 'Features'],
+  ['#how', 'How it works'],
+  ['#security', 'Trust'],
+  ['#hardware-readiness', 'Readiness'],
+];
+
+function KineticHeadline() {
+  const reduced = useReducedMotion();
+  const words = ['Attendance', 'that'];
+  const accent = ['recognizes', 'you.'];
+  if (reduced) {
+    return (
+      <>
+        Attendance that{' '}
+        <span className="bg-gradient-to-r from-cyan-300 via-sky-300 to-fuchsia-300 bg-clip-text text-transparent">
+          recognizes you.
+        </span>
+      </>
+    );
+  }
+  return (
+    <>
+      {words.map((w, i) => (
+        <span key={w} className="cf-rise" style={{ animationDelay: `${i * 90}ms` }}>{w} </span>
+      ))}
+      <span className="bg-gradient-to-r from-cyan-300 via-sky-300 to-fuchsia-300 bg-clip-text text-transparent">
+        {accent.map((w, i) => (
+          <span key={w} className="cf-rise" style={{ animationDelay: `${(words.length + i) * 90}ms` }}>{w} </span>
+        ))}
+      </span>
+    </>
+  );
+}
+
 export default function LandingPage() {
+  const [menuOpen, setMenuOpen] = useState(false);
   return (
     <div className="relative min-h-screen overflow-x-clip bg-[#050816] text-slate-200">
       {/* ── Animated background ── */}
@@ -163,6 +200,23 @@ export default function LandingPage() {
         <div className="absolute right-[-160px] top-[30%] h-[480px] w-[480px] rounded-full bg-cyan-500/15 blur-[120px] cf-drift-b" />
         <div className="absolute left-[-180px] top-[62%] h-[520px] w-[520px] rounded-full bg-fuchsia-600/12 blur-[130px] cf-drift-a" />
         <div className="absolute inset-0 bg-grid opacity-70 [mask-image:radial-gradient(ellipse_75%_60%_at_50%_0%,black,transparent)]" />
+      </div>
+      {/* ── Slow-rotating aurora beam + drifting face-scan brackets ── */}
+      <div className="pointer-events-none absolute inset-x-0 top-0 h-[760px] overflow-hidden" aria-hidden="true"
+        data-testid="landing-beam">
+        <div className="cf-beam absolute left-1/2 top-[8%] h-[900px] w-[900px] rounded-full
+          [mask-image:radial-gradient(circle_at_center,black_0%,transparent_62%)]" />
+        <div className="absolute left-[6%] top-[16%] cf-float">
+          <div className="h-14 w-14 border-l-2 border-t-2 border-cyan-300/40" />
+          <p className="mt-1 text-[9px] font-bold tracking-[0.25em] text-cyan-200/50">ENROLLED</p>
+        </div>
+        <div className="absolute right-[7%] top-[46%] cf-float-late">
+          <div className="ml-auto h-14 w-14 border-b-2 border-r-2 border-fuchsia-300/40" />
+          <p className="mt-1 text-right text-[9px] font-bold tracking-[0.25em] text-fuchsia-200/50">VERIFIED</p>
+        </div>
+        <div className="absolute bottom-[6%] left-[42%] hidden cf-drift-b sm:block">
+          <div className="h-10 w-10 border-b-2 border-l-2 border-indigo-300/40" />
+        </div>
       </div>
       <div className="pointer-events-none absolute inset-x-0 top-0 h-[480px]" aria-hidden="true">
         <ParticleField colors={['#38bdf8', '#818cf8', '#e879f9']} count={80} />
@@ -189,8 +243,29 @@ export default function LandingPage() {
               <Link to="/request-access" className="rounded-lg bg-gradient-to-r from-indigo-500 to-cyan-400 px-4 py-2 text-sm font-bold text-slate-950 shadow-[0_0_24px_-6px_rgba(56,189,248,0.8)] transition hover:brightness-110">
                 Request Access
               </Link>
+              <button type="button" onClick={() => setMenuOpen((v) => !v)}
+                aria-label={menuOpen ? 'Close menu' : 'Open menu'} aria-expanded={menuOpen}
+                data-testid="landing-menu-btn"
+                className="rounded-lg p-2 text-slate-200 transition hover:bg-white/10 md:hidden">
+                {menuOpen ? <XMarkIcon className="h-6 w-6" /> : <Bars3Icon className="h-6 w-6" />}
+              </button>
             </div>
           </div>
+          {menuOpen && (
+            <nav aria-label="Mobile" data-testid="landing-mobile-menu"
+              className="border-t border-white/10 bg-[#050816]/95 px-4 py-3 backdrop-blur-xl md:hidden">
+              {MOBILE_LINKS.map(([href, label]) => (
+                <a key={href} href={href} onClick={() => setMenuOpen(false)}
+                  className="block rounded-lg px-3 py-2.5 text-sm font-medium text-slate-200 transition hover:bg-white/10">
+                  {label}
+                </a>
+              ))}
+              <Link to="/login" onClick={() => setMenuOpen(false)}
+                className="block rounded-lg px-3 py-2.5 text-sm font-semibold text-cyan-200 transition hover:bg-white/10 sm:hidden">
+                Sign in
+              </Link>
+            </nav>
+          )}
         </header>
 
         {/* ── Hero ── */}
@@ -199,11 +274,8 @@ export default function LandingPage() {
             <div className="inline-flex items-center gap-2 rounded-full border border-cyan-300/30 bg-cyan-400/10 px-3.5 py-1.5 text-xs font-semibold text-cyan-200">
               <CpuChipIcon className="h-4 w-4" /> New · Liveness anti-spoofing built in
             </div>
-            <h1 className="mt-5 text-balance text-4xl font-extrabold leading-[1.05] tracking-tight text-white sm:text-5xl lg:text-6xl">
-              Attendance that{' '}
-              <span className="bg-gradient-to-r from-cyan-300 via-sky-300 to-fuchsia-300 bg-clip-text text-transparent">
-                recognizes you.
-              </span>
+            <h1 data-testid="landing-headline" className="mt-5 text-balance text-4xl font-extrabold leading-[1.05] tracking-tight text-white sm:text-5xl lg:text-6xl">
+              <KineticHeadline />
             </h1>
             <p className="mt-5 max-w-lg text-lg leading-relaxed text-slate-300">
               FaceTrack marks attendance the moment students walk in — synced with
@@ -249,8 +321,8 @@ export default function LandingPage() {
               </p>
             </div>
             <div className="grid gap-4 md:grid-cols-3">
-              {READINESS.map((item) => (
-                <div key={item.title}
+              {READINESS.map((item, i) => (
+                <Reveal key={item.title} delay={i * 90}
                   className="flex flex-col gap-2 rounded-2xl border border-white/10 bg-slate-950/60 p-4 backdrop-blur transition-colors hover:border-cyan-300/30">
                   <div className="flex items-center justify-between gap-2">
                     <div className="flex h-9 w-9 shrink-0 items-center justify-center rounded-lg border border-cyan-300/30 bg-cyan-400/10 text-cyan-200">
@@ -262,7 +334,7 @@ export default function LandingPage() {
                   </div>
                   <h3 className="text-sm font-bold text-white">{item.title}</h3>
                   <p className="text-xs leading-relaxed text-slate-400">{item.text}</p>
-                </div>
+                </Reveal>
               ))}
             </div>
           </div>
@@ -275,15 +347,15 @@ export default function LandingPage() {
             Everything after the camera, handled.
           </h2>
           <div className="mt-8 grid gap-4 sm:grid-cols-2 lg:grid-cols-3">
-            {FEATURES.map((f) => (
-              <div key={f.title}
+            {FEATURES.map((f, i) => (
+              <Reveal key={f.title} delay={(i % 3) * 90}
                 className="group rounded-2xl border border-white/10 bg-white/[0.04] p-5 backdrop-blur transition hover:border-cyan-300/40 hover:bg-white/[0.07]">
                 <div className={`inline-flex h-10 w-10 items-center justify-center rounded-xl bg-gradient-to-br ${f.tint} shadow-lg`}>
                   <f.icon className="h-5 w-5 text-slate-950" />
                 </div>
                 <h3 className="mt-3 font-bold text-white">{f.title}</h3>
                 <p className="mt-1.5 text-sm leading-relaxed text-slate-400">{f.text}</p>
-              </div>
+              </Reveal>
             ))}
           </div>
         </section>
@@ -294,13 +366,13 @@ export default function LandingPage() {
             <p className="text-xs font-bold uppercase tracking-[0.2em] text-cyan-300">How it works</p>
             <h2 className="mt-2 text-3xl font-extrabold tracking-tight text-white sm:text-4xl">Live in a day, not a semester.</h2>
             <div className="mt-8 grid gap-4 md:grid-cols-3">
-              {STEPS.map((s) => (
-                <div key={s.n} className="relative overflow-hidden rounded-2xl border border-white/10 bg-slate-950/60 p-6">
+              {STEPS.map((s, i) => (
+                <Reveal key={s.n} delay={i * 110} className="relative overflow-hidden rounded-2xl border border-white/10 bg-slate-950/60 p-6">
                   <span className="pointer-events-none absolute -right-2 -top-4 text-[88px] font-extrabold text-white/5">{s.n}</span>
                   <p className="font-mono text-xs font-bold text-cyan-300">{s.n}</p>
                   <h3 className="mt-1.5 text-lg font-bold text-white">{s.title}</h3>
                   <p className="mt-1.5 text-sm leading-relaxed text-slate-400">{s.text}</p>
-                </div>
+                </Reveal>
               ))}
             </div>
           </div>
@@ -308,7 +380,7 @@ export default function LandingPage() {
 
         {/* ── Trust CTA ── */}
         <section id="security" className="section-anchor mx-auto max-w-6xl px-4 py-16 sm:px-6">
-          <div className="relative overflow-hidden rounded-3xl border border-cyan-300/25 bg-gradient-to-br from-indigo-600/30 via-slate-950 to-cyan-500/20 p-8 text-center sm:p-12">
+          <Reveal className="relative overflow-hidden rounded-3xl border border-cyan-300/25 bg-gradient-to-br from-indigo-600/30 via-slate-950 to-cyan-500/20 p-8 text-center sm:p-12">
             <div className="pointer-events-none absolute -left-20 -top-20 h-64 w-64 rounded-full bg-cyan-400/20 blur-[100px] cf-drift-b" aria-hidden="true" />
             <ShieldCheckIcon className="mx-auto h-10 w-10 text-cyan-300" />
             <h2 className="mx-auto mt-4 max-w-xl text-balance text-3xl font-extrabold tracking-tight text-white">
@@ -326,7 +398,7 @@ export default function LandingPage() {
                 I have an invite code
               </Link>
             </div>
-          </div>
+          </Reveal>
         </section>
 
         {/* ── Footer ── */}

@@ -39,7 +39,7 @@ export default function PlatformAuditLogs() {
       </div>
 
       {loading ? <LoadingSpinner className="h-48" /> : (
-        <div className="card p-0 overflow-hidden">
+        <div className="card p-0 overflow-x-auto">
           <table className="w-full text-sm">
             <thead>
               <tr className="border-b border-slate-800">

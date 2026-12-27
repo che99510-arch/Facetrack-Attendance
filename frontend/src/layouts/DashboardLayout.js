@@ -2,6 +2,7 @@ import React, { useEffect } from 'react';
 import { Outlet } from 'react-router-dom';
 import { useSelector, useDispatch } from 'react-redux';
 import Sidebar from '../components/layout/Sidebar';
+import BottomTabBar from '../components/layout/BottomTabBar';
 import TopBar from '../components/layout/TopBar';
 import InstitutionStatusBanner from '../components/common/InstitutionStatusBanner';
 import MfaSetupGate from '../components/common/MfaSetupGate';
@@ -34,14 +35,15 @@ export default function DashboardLayout() {
       <div className="flex h-screen bg-slate-950 overflow-hidden">
         <Sidebar />
         <div className={`flex-1 flex flex-col overflow-hidden transition-all duration-300 ${
-          sidebarOpen ? 'ml-64' : 'ml-16'
+          sidebarOpen ? 'ml-0 md:ml-64' : 'ml-0 md:ml-16'
         }`}>
           <TopBar />
-          <main className="flex-1 overflow-y-auto p-6">
+          <main className="flex-1 overflow-y-auto p-4 pb-24 md:p-6">
             <InstitutionStatusBanner />
             <Outlet />
           </main>
         </div>
+        <BottomTabBar />
       </div>
     </MfaSetupGate>
   );

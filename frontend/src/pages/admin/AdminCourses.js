@@ -14,7 +14,7 @@ export default function AdminCourses() {
     <div className="space-y-6">
       <h1 className="text-2xl font-bold text-white">Courses</h1>
       {loading ? <LoadingSpinner className="h-48" /> : (
-        <div className="card p-0 overflow-hidden">
+        <div className="card p-0 overflow-x-auto">
           <table className="w-full text-sm">
             <thead>
               <tr className="border-b border-slate-800">
